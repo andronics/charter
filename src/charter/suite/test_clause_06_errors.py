@@ -144,15 +144,8 @@ def _namespace(module: object) -> dict[str, object]:
     return dict(object.__getattribute__(module, "__dict__"))
 
 
-def _import_all(
-    root: Path, project: Project, sources: Sequence[SourceFile]
-) -> tuple[dict[str, _Module], list[Finding]]:
+def _import_all(sources: Sequence[SourceFile]) -> tuple[dict[str, _Module], list[Finding]]:
     """Each module by name, and a finding for each that can't be imported or read."""
-    refusal = probe(root, project).refusal()
-    if refusal is not None:
-        # Imported here, it could end or hang the run: the new process did, or might have.
-        init = next((s.path for s in sources if s.module == project.package), sources[0].path)
-        return {}, [Finding(init, 1, 6, f"no module is imported to check its errors: {refusal}")]
     modules: dict[str, _Module] = {}
     findings = []
     # By the source model, not pkgutil, which misses a directory without __init__.py.
@@ -499,7 +492,11 @@ def _check_functions(
 def check_errors(root: Path, project: Project, sources: Sequence[SourceFile]) -> list[Finding]:
     """Modules that can't be imported, then every exception class that breaks the clause."""
     package, skip = project.package, project.suite_packages
-    modules, findings = _import_all(root, project, sources)
+    if (refusal := probe(root, project).refusal()) is not None:
+        # Naming a base may import a module too: nothing more is imported here.
+        init = next((s.path for s in sources if s.module == package), sources[0].path)
+        return [Finding(init, 1, 6, f"no module is imported to check its errors: {refusal}")]
+    modules, findings = _import_all(sources)
     errors = _defined_errors(package, skip, modules)
     mains: dict[str, _Main] = {}
     for source in sources:

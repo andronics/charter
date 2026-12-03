@@ -73,15 +73,12 @@ def check_import(root: Path, project: Project, sources: Sequence[SourceFile]) ->
     findings: list[Finding] = []
     if done.failure is not None:
         return [Finding(init, 1, 7, f"no new Python process to import in: {done.failure}")]
-    if done.code is None:
-        # The report was written before exit waited on the thread: it names the module.
-        why = f"importing every module did not end within {done.timeout:g} s"
-        why += ": a thread left running?"
-        findings.append(Finding(init, 1, 7, why))
     if done.report is None:
-        if done.code is not None:
-            why = f"importing every module ended before its report, exit code {done.code}"
-            findings.append(Finding(init, 1, 7, f"{why}: sys.exit, os._exit or a crash on import"))
+        # It names the module it was importing.
+        findings.append(Finding(paths.get(done.last or "", init), 1, 7, done.ended()))
+    elif done.code is None:
+        why = f"importing every module did not end within {done.timeout:g} s, after its report"
+        findings.append(Finding(init, 1, 7, why))
     else:
         if done.problems is None:
             why = f"the import's report can't be read: {excerpt(done.report)}"

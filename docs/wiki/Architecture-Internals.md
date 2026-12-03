@@ -34,10 +34,10 @@ flowchart LR
 | `charter/_discovery.py` | Suites by entry point, the claimant's package and its own suites |
 | `charter/_plugin.py` | The four fixtures every suite may ask for, at module level; the runner's results reach them through `config.stash` |
 | `charter/_probe.py` | The import gate: `probe` runs `_import_probe.py` once per run (cached by root, package and `sys.path`) on every module of the package, and `Probe.refusal` says why nothing may be imported in-process; `probe_entries` does the same for a suite's parent packages and the fixtures module before the runner imports them |
-| `charter/suite/_import_probe.py` | A script the kit runs by its path, never imported (it sits in the suite, which the charter binds nowhere, as it reads the root logger): reads its payload from stdin, puts the parent's `sys.path` in place, adds an audit hook for thread starts, points `sys.pycache_prefix` at an empty directory, imports each module in turn and writes one report line with a token the parent chose |
+| `charter/suite/_import_probe.py` | A script the kit runs by its path, never imported (it sits in the suite, which the charter binds nowhere, as it reads the root logger): reads its payload from stdin, puts the parent's `sys.path` in place, adds an audit hook for thread starts, compiles the package's own files afresh (for the warnings only compiling gives), announces each module on a line before importing it, imports it and writes one report line, each line with a token the parent chose; it ends at once after its report if a thread that isn't a daemon is left running |
 | `charter/_tally.py` | A pytest plugin that counts every report and gives the verdict |
 | `charter/_cli.py` | `main()`: the flags, the run, the isolated pytest call and the exit code |
-| `charter/__main__.py` | `leave(main)`: flush, then `os._exit` with `main`'s code, or 1 if anything escaped it |
+| `charter/__main__.py` | `leave(main)`: exit with `main`'s code, or 1 if anything escaped it; with `os._exit`, after flushing, only while a thread that isn't a daemon is running |
 | `charter/pytest.ini` | The only pytest configuration a run reads: `xfail_strict`, and a summary of every non-pass |
 | `charter/suite/` | `charter-v1`'s suite: one test module per clause, each asserting that a pure function's list of findings is empty |
 | `charter/suite/test_clause_01_record.py` | Clause 1: the scope record exists, each `setup` entry resolves |
@@ -99,8 +99,9 @@ reached `main()`: pytest exits 2 for Ctrl-C and for collection errors alike, and
 `pytest.exit()`. Wherever the kit imports code of a claimant's or a definer's (a suite's parent, the fixtures
 module, the subject), any `BaseException` but `KeyboardInterrupt` becomes a failure, so a `sys.exit(0)` or a
 `pytest.skip` on import can't end or skip the run; `describe` names it, by its type alone when its message
-raises. Anything else escaping `main()` is exit 1, and `__main__` ends the process with `os._exit` after
-flushing, so a thread the claimant's import left running can't hold it after the verdict.
+raises. Anything else escaping `main()` is exit 1. `__main__` exits as usual, exit hooks and coverage's data
+included, but with `os._exit` after flushing while a thread that isn't a daemon is running, so a thread the
+claimant's import left running can't hold the process after the verdict.
 
 The schema interpreter reads the schema itself, so the manifest has one definition. It raises on any keyword,
 type or dialect it doesn't implement, even one no manifest would reach. A `pattern` means what it means in

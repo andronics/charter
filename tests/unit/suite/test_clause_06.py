@@ -284,6 +284,20 @@ def test_nothing_is_imported_here_unless_a_new_process_imported_it_first(
     violates(6, {OTHER: source}, f"{why} report, {fragment}")
 
 
+def test_nothing_more_is_imported_once_the_probe_refused() -> None:
+    # Naming a __main__ class's base would import demo_module.other, which ends the process.
+    main = (
+        f"from {PACKAGE}.other import Thing\n\n\nclass Failure(Thing):\n    category = 'failed'\n"
+    )
+    patch = {OTHER: "import os\n\nos._exit(0)\n", MAIN: main}
+    violates(6, patch, "no module is imported to check its errors")
+
+
+def test_a_module_an_optional_build_leaves_out_is_still_found() -> None:
+    source = "raise ModuleNotFoundError('no _sqlite3', name='_sqlite3')\n"
+    violates(6, {OTHER: source}, "cannot be imported, so its errors aren't checked")
+
+
 def test_an_import_that_never_ends_is_not_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_probe, "TIMEOUT", 1.0)
     source = "import threading\n\nthreading.Event().wait()\n"

@@ -8,7 +8,6 @@ import ast
 import importlib
 import importlib.util
 import inspect
-import os
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import cached_property
@@ -17,6 +16,7 @@ from types import FunctionType, MethodType
 
 from charter._discovery import Project
 from charter._errors import InvalidError, describe
+from charter._probe import module_files
 
 type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -295,26 +295,15 @@ def _parameters(args: ast.arguments) -> list[ast.arg]:
 def list_sources(package_dir: Path, package: str, exclude: Iterable[str] = ()) -> list[SourceFile]:
     """Every `.py` file under `package_dir`, parsed, leaving out the suite subpackages in `exclude`.
 
-    Not `pkgutil`, which misses a directory without `__init__.py`. `__main__.py` is in, and
-    directory symlinks are followed.
+    Listed by `charter._probe.module_files`, as the import probe lists them: not `pkgutil`, which
+    misses a directory without `__init__.py`. `__main__.py` is in, and directory symlinks are
+    followed.
     """
-    prefix = f"{package}."
-    excluded = [
-        package_dir.joinpath(*name.removeprefix(prefix).split("."))
-        if name != package
-        else package_dir
-        for name in exclude
-        if name == package or name.startswith(prefix)
-    ]
-    paths = sorted(_python_files(package_dir), key=lambda p: p.relative_to(package_dir).parts)
-    sources = []
-    for path in paths:
-        if any(path.is_relative_to(directory) for directory in excluded):
-            continue
-        parts = path.relative_to(package_dir).with_suffix("").parts
-        if parts[-1] == "__init__":
-            parts = parts[:-1]
-        sources.append(SourceFile(path=path, module=".".join((package, *parts)), tree=_parse(path)))
+    try:
+        found = module_files(package_dir, package, exclude)
+    except OSError as error:
+        raise SourceError(f"{error.filename}: unreadable source: {error}") from error
+    sources = [SourceFile(path=path, module=module, tree=_parse(path)) for module, path in found]
     if not sources:
         raise SourceError(f"{package}: no Python source under {package_dir}")
     return sources
@@ -326,30 +315,6 @@ def project_sources(project: Project) -> list[SourceFile]:
     if spec is None or spec.origin is None:
         raise SourceError(f"{project.package}: no installed package")
     return list_sources(Path(spec.origin).parent, project.package, project.suite_packages)
-
-
-def _python_files(package_dir: Path) -> list[Path]:
-    """Every `.py` file, through directory symlinks, each real directory once (a link may loop)."""
-    files: list[Path] = []
-    seen: set[Path] = set()
-    pending = [package_dir]
-    while pending:
-        directory = pending.pop()
-        real = directory.resolve()
-        if real in seen:
-            continue
-        seen.add(real)
-        try:
-            entries = list(os.scandir(directory))
-        except OSError as error:
-            raise SourceError(f"{directory}: unreadable source: {error}") from error
-        for entry in entries:
-            path = directory / entry.name
-            if entry.is_dir():  # follows symlinks
-                pending.append(path)
-            elif entry.name.endswith(".py") and entry.is_file():
-                files.append(path)
-    return files
 
 
 def _parse(path: Path) -> ast.Module:

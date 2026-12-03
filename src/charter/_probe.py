@@ -13,7 +13,6 @@ import os
 import secrets
 import subprocess
 import sys
-import tempfile
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from importlib.util import find_spec
@@ -49,31 +48,48 @@ class Probe:
     code: int | None  # None: it did not end within TIMEOUT
     timeout: float
     failure: str | None = None  # why no process started
+    last: str | None = None  # the module it was importing when it ended, without a report
+
+    def ended(self) -> str:
+        """How a process that gave no report ended, naming the module it was importing."""
+        where = f", while importing {self.last}" if self.last else ""
+        if self.code is None:
+            return f"importing every module did not end within {self.timeout:g} s{where}"
+        return (
+            f"importing every module ended before its report, exit code {self.code}{where}: "
+            "sys.exit, os._exit or a crash on import"
+        )
 
     def refusal(self) -> str | None:
         """Why nothing of the claimant's may be imported in this process; None when it may."""
         if self.failure is not None:
             return f"no new Python process to import in: {self.failure}"
         if self.report is None:
-            if self.code is None:
-                return f"importing every module did not end within {self.timeout:g} s"
-            return (
-                f"importing every module ended before its report, exit code {self.code}: "
-                "sys.exit, os._exit or a crash on import"
-            )
+            return self.ended()
         if self.problems is None:
             return f"the import's report can't be read: {excerpt(self.report)}"
         return None
 
 
+# Modules of the standard library that only some platforms build, whatever their configuration.
+# An optional one that a build may leave out (`_tkinter`, `_sqlite3`, `readline`) is not here. The
+# script keeps its own copy, as it imports nothing of the kit's; a test keeps the two equal.
+PLATFORM_ONLY = frozenset(
+    {
+        *("msvcrt", "winreg", "winsound", "_winapi", "_overlapped", "nt", "_wmi"),
+        *("posix", "pwd", "grp", "fcntl", "termios", "resource", "syslog"),
+        *("_posixsubprocess", "_posixshmem", "_scproxy"),
+    }
+)
+
+
 def not_for_this_platform(error: BaseException) -> bool:
-    """Whether `error` is a standard library module this platform lacks, such as `msvcrt`.
+    """Whether `error` is a module only another platform has, such as `msvcrt` on Linux.
 
     A module that imports one is written for another platform: there is nothing here to check.
-    The script keeps its own copy, as it imports nothing of the kit's.
     """
     name = getattr(error, "name", None) if type(error) is ModuleNotFoundError else None
-    return type(name) is str and name in sys.stdlib_module_names
+    return type(name) is str and name in PLATFORM_ONLY
 
 
 def probe(root: Path, project: "Project") -> Probe:
@@ -106,37 +122,62 @@ def project_modules(project: "Project") -> dict[str, Path]:
     spec = find_spec(project.package)  # found, not imported
     if spec is None or spec.origin is None:
         return {project.package: Path(project.package)}
-    directory = Path(spec.origin).parent
-    excluded = [
-        directory.joinpath(*name.split(".")[1:])
-        for name in project.suite_packages
-        if name.split(".")[0] == project.package
-    ]
-    modules: dict[str, Path] = {}
-    for path in sorted(_python_files(directory), key=lambda p: p.relative_to(directory).parts):
-        if any(path.is_relative_to(each) for each in excluded):
-            continue
-        parts = path.relative_to(directory).with_suffix("").parts
-        if parts[-1] == "__init__":
-            parts = parts[:-1]
-        if "__main__" not in parts:  # it runs the program
-            modules[".".join((project.package, *parts))] = path
+    try:
+        found = module_files(Path(spec.origin).parent, project.package, project.suite_packages)
+    except OSError:  # the source model reports it; the package alone is imported here
+        found = []
+    # __main__ runs the program.
+    modules = {name: path for name, path in found if "__main__" not in name.split(".")}
     return modules or {project.package: Path(spec.origin)}
 
 
-def _python_files(directory: Path) -> Iterable[Path]:
-    """Every `.py` file, through directory symlinks, each real directory once."""
-    seen: set[str] = set()
-    for here, directories, names in os.walk(directory, followlinks=True):
-        real = os.path.realpath(here)
+def module_files(
+    package_dir: Path, package: str, exclude: Iterable[str] = ()
+) -> list[tuple[str, Path]]:
+    """Each `.py` file under `package_dir` and the module it is, in order, less `exclude`'s suites.
+
+    Not `pkgutil`, which misses a directory without `__init__.py`. `__main__.py` is in, directory
+    symlinks are followed and each real directory is read once. An unreadable one raises OSError.
+    The source model and the probe both list modules with it.
+    """
+    prefix = f"{package}."
+    excluded = [
+        package_dir.joinpath(*name.removeprefix(prefix).split("."))
+        if name != package
+        else package_dir
+        for name in exclude
+        if name == package or name.startswith(prefix)
+    ]
+    paths = sorted(_python_files(package_dir), key=lambda p: p.relative_to(package_dir).parts)
+    found = []
+    for path in paths:
+        if any(path.is_relative_to(directory) for directory in excluded):
+            continue
+        parts = path.relative_to(package_dir).with_suffix("").parts
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        found.append((".".join((package, *parts)), path))
+    return found
+
+
+def _python_files(package_dir: Path) -> list[Path]:
+    files: list[Path] = []
+    seen: set[Path] = set()
+    pending = [package_dir]
+    while pending:
+        directory = pending.pop()
+        real = directory.resolve()
         if real in seen:
-            directories.clear()
             continue
         seen.add(real)
-        for name in names:
-            path = Path(here, name)
-            if name.endswith(".py") and path.is_file():
-                yield path
+        entries = list(os.scandir(directory))  # its OSError names the directory
+        for entry in entries:
+            path = directory / entry.name
+            if entry.is_dir():  # follows symlinks
+                pending.append(path)
+            elif entry.name.endswith(".py") and entry.is_file():
+                files.append(path)
+    return files
 
 
 def _run(root: Path, entries: Sequence[Entry], modules: dict[str, Path]) -> Probe:
@@ -144,42 +185,55 @@ def _run(root: Path, entries: Sequence[Entry], modules: dict[str, Path]) -> Prob
     # A token the module can't guess, so its own output is never taken for the report.
     marker = f"{MARKER}{secrets.token_hex(8)}: "
     path = [os.path.abspath(entry) for entry in sys.path]
-    files = sorted({os.path.realpath(each) for each in modules.values()})
-    with tempfile.TemporaryDirectory(prefix="charter-pycache-") as pycache:
-        # On stdin, read whole before any module is imported: argv is the module's to read.
-        payload = {
-            "path": path,
-            "modules": [e if isinstance(e, str) else [e[0], str(e[1])] for e in entries],
-            "files": files,
-            "pycache": pycache,
-            "marker": marker,
-        }
-        try:
-            done = subprocess.run(  # noqa: S603 - this Python, the kit's own script
-                [sys.executable, "-I", "-B", str(_SCRIPT)],
-                input=json.dumps(payload).encode(),
-                env={},
-                cwd=root,
-                capture_output=True,
-                timeout=TIMEOUT,
-                check=False,
-            )
-            stdout, stderr, code = done.stdout, done.stderr, done.returncode
-        except subprocess.TimeoutExpired as expired:
-            stdout, stderr, code = expired.stdout or b"", expired.stderr or b"", None
-        except OSError as error:
-            return Probe(modules, None, None, "", "", None, TIMEOUT, failure=str(error))
+    # On stdin, read whole before any module is imported: argv is the module's to read.
+    payload = {
+        "path": path,
+        "modules": [e if isinstance(e, str) else [e[0], str(e[1])] for e in entries],
+        "files": [[name, str(each)] for name, each in modules.items()],
+        "marker": marker,
+    }
+    try:
+        done = subprocess.run(  # noqa: S603 - this Python, the kit's own script
+            [sys.executable, "-I", "-B", str(_SCRIPT)],
+            input=json.dumps(payload).encode(),
+            env={},
+            cwd=root,
+            capture_output=True,
+            timeout=TIMEOUT,
+            check=False,
+        )
+        stdout, stderr, code = done.stdout, done.stderr, done.returncode
+    except subprocess.TimeoutExpired as expired:
+        stdout, stderr, code = expired.stdout or b"", expired.stderr or b"", None
+    except OSError as error:
+        return Probe(modules, None, None, "", "", None, TIMEOUT, failure=str(error))
     out = stdout.decode("utf-8", "replace")
     err = stderr.decode("utf-8", "replace")
-    # Anywhere, not at a line's start: a module's output without a newline would come first.
-    start = out.find(marker)
-    if start < 0:
-        return Probe(modules, None, None, out, err, code, TIMEOUT)
-    end = out.find("\n", start)
-    end = len(out) if end < 0 else end + 1
-    report = out[start + len(marker) : end]
-    rest = out[:start] + out[end:]
-    return Probe(modules, problems(report), report, rest, err, code, TIMEOUT)
+    last: str | None = None
+    report: str | None = None
+    # Its lines, anywhere: a module's output without a newline would come first.
+    while (start := out.find(marker)) >= 0:
+        end = out.find("\n", start)
+        end = len(out) if end < 0 else end + 1
+        line = out[start + len(marker) : end]
+        out = out[:start] + out[end:]
+        if line.startswith("@"):  # the module it is about to import
+            announced = _announced(line[1:])
+            last = announced if announced is not None else last
+        else:
+            report = line
+            break
+    if report is None:
+        return Probe(modules, None, None, out, err, code, TIMEOUT, last=last)
+    return Probe(modules, problems(report), report, out, err, code, TIMEOUT)
+
+
+def _announced(text: str) -> str | None:
+    try:
+        name = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    return name if isinstance(name, str) else None
 
 
 def problems(report: str) -> list[tuple[str, str]] | None:

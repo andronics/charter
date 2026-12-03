@@ -7,6 +7,7 @@ import inspect
 import os
 import re
 import sys
+import threading
 from collections.abc import Callable, Iterable, Iterator, MutableMapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -127,13 +128,16 @@ def _run(cwd: Path, environ: MutableMapping[str, str]) -> int:
 
 
 def drop_inserted(path: list[str], cwd: Path) -> None:
-    """Take off the entry `python -m` or `-c` put first, if it is there: never a later one.
+    """Take off the working directory where it stands only because the command runs there.
 
-    A later entry equal to the working directory was put there on purpose, by an editable
-    install's `.pth` or PYTHONPATH, as `src/` is when the command runs from it.
+    That is the entry `python -m` or `-c` put first, and any relative entry that is the working
+    directory (an empty or `.` PYTHONPATH part). A later absolute entry equal to it was put there
+    on purpose, by an editable install's `.pth` or PYTHONPATH, as `src/` is when the command runs
+    from it, and stays.
     """
     if path and not sys.flags.safe_path and _same_directory(path[0], cwd):
         del path[0]
+    path[:] = [e for e in path if os.path.isabs(e) or not _same_directory(e, cwd)]
 
 
 def _same_directory(entry: str, directory: Path) -> bool:
@@ -354,11 +358,11 @@ def _discard_stdout() -> None:
 
 
 def leave(command: Callable[[], int]) -> NoReturn:
-    """End the process with `command`'s exit code, once its output is flushed, and nothing else.
+    """End the process with `command`'s exit code. Anything it lets escape exits 1, never 0.
 
-    os._exit: a thread the claimant's import left running would keep the process alive after the
-    verdict, and an exit hook it registered would run after it. Anything `command` lets escape,
-    a SystemExit(0) included, is the kit's failure: never a pass.
+    The process exits as usual, exit hooks and coverage's data included, unless a thread that isn't
+    a daemon is still running: Python would wait for it, so it ends there with os._exit, once its
+    output is flushed. Not seen: an exit hook that ends the process itself.
     """
     try:
         code = command()
@@ -366,7 +370,21 @@ def leave(command: Callable[[], int]) -> NoReturn:
         code = 1
         with contextlib.suppress(BaseException):
             _say("error: charter: unexpected failure, not described")
-    for stream in (sys.stdout, sys.stderr):
-        with contextlib.suppress(BaseException):
-            stream.flush()
-    os._exit(code if type(code) is int and 0 <= code <= 255 else 1)
+    code = code if type(code) is int and 0 <= code <= 255 else 1
+    if _threads_left():
+        for stream in (sys.stdout, sys.stderr):
+            with contextlib.suppress(BaseException):
+                stream.flush()
+        os._exit(code)
+    raise SystemExit(code)
+
+
+def _threads_left() -> bool:
+    """Whether a thread that isn't a daemon is still running: exit would wait for it."""
+    try:
+        main_thread = threading.main_thread()
+        return any(
+            t is not main_thread and t.is_alive() and not t.daemon for t in threading.enumerate()
+        )
+    except BaseException:  # its threads are the claimant's: when in doubt, don't wait
+        return True
