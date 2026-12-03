@@ -99,6 +99,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _run(cwd: Path) -> int:
+    if sys.flags.optimize:
+        # Every suite checks with assert, so each check would pass unrun.
+        raise CharterError(
+            "python: assertions are off (-O or PYTHONOPTIMIZE): every assert in a suite would pass",
+            hint="unset PYTHONOPTIMIZE and run without -O",
+        )
     root = find_root(cwd)
     manifest = read_manifest(root)
     suites = find_suites(manifest.contracts)
@@ -106,35 +112,53 @@ def _run(cwd: Path) -> int:
     claims_charter = any(_CHARTER_CLAIM.fullmatch(c) for c in manifest.contracts)
     run = Run(root=root, manifest=manifest, project=find_project(root) if claims_charter else None)
     tally = Tally(suites)
+    # The root, as `python -m` from it would have it, so the fixtures module's imports don't
+    # depend on the working directory. Appended: an installed package wins over a stray directory.
+    added = str(root) not in sys.path
+    if added:
+        sys.path.append(str(root))
     try:
+        plugins: list[object] = [_plugin, Resolved(run), tally]
         fixtures = _load_fixtures(root)
-        plugins = [_plugin, Resolved(run), tally, *([fixtures] if fixtures else [])]
+        if fixtures:
+            plugins += [fixtures, _PytestNames(fixtures, run)]
         with without_environment(PYTEST_ENVIRONMENT):
-            exit_code = int(pytest.main(pytest_args(suites, root), plugins=plugins))
+            exit_code = int(pytest.main(pytest_args(suites, root, cwd), plugins=plugins))
     finally:
         sys.modules.pop(_FIXTURES_MODULE, None)
+        if added and str(root) in sys.path:
+            sys.path.remove(str(root))
     if tally.interrupted:
         raise KeyboardInterrupt
-    if run.error is not None:
-        raise run.error
+    if run.refusal is not None:
+        raise run.refusal
     reasons = tally.verdict(exit_code)
     for reason in reasons:
         _report(reason, None)
+    # After the reasons, so that a missing project doesn't hide the tests that failed.
+    if run.error is not None:
+        raise run.error
     if reasons:
         return 1
     sys.stderr.write(f"charter: {', '.join(suites)}: every test passed\n")
     return 0
 
 
-def pytest_args(suites: dict[str, Path], root: Path) -> list[str]:
+def pytest_args(suites: dict[str, Path], root: Path, cwd: Path | None = None) -> list[str]:
     """The call that reads the kit's configuration and nothing of the claimant's (decision 10)."""
     return [
         *(str(path) for path in suites.values()),  # directories, never --pyargs (V1, V2)
         "-c",
         str(KIT_INI),  # the claimant's [tool.pytest.ini_options] is never read
         "--rootdir",
-        str(root),  # node ids relative to the claimant
+        # Node ids relative to the claimant. pytest expands $NAME in --rootdir, so it is given
+        # relative to the working directory, below the root: only `..` parts, nothing to expand.
+        os.path.relpath(root, cwd or Path.cwd()),
         "--noconftest",  # no conftest.py from anyone (V2, V4, N1)
+        # Not for conftests (there are none): it stops pytest listing every directory from / down
+        # to each suite, which costs most of a second where /tmp is large.
+        "--confcutdir",
+        str(root),
         "--disable-plugin-autoload",  # no pytest11 plugin from the claimant's environment
         "-p",
         "no:cacheprovider",  # nothing written to the claimant's tree
@@ -178,8 +202,24 @@ def _load_fixtures(root: Path) -> ModuleType | None:
     return module
 
 
+def _fixtures_in(module: ModuleType) -> dict[str, FixtureFunctionDefinition]:
+    """Each fixture `module` defines, by the name tests ask for."""
+    return {
+        value.name: value
+        for value in vars(module).values()
+        if isinstance(value, FixtureFunctionDefinition)
+    }
+
+
 def _check_fixtures(module: ModuleType, shown: str) -> None:
-    """Fixtures only: a hook could drop failing tests unseen, which would be a waiver."""
+    """Fixtures a suite asks for, only: a hook or an autouse fixture would act on every test."""
+    for name, fixture in _fixtures_in(module).items():
+        # Private, as the class is: pytest has no public way to read a fixture's autouse.
+        if fixture._fixture_function_marker.autouse:
+            raise InvalidError(
+                f"{shown}: defines {name!r} with autouse: a role fixture runs only where asked for",
+                hint="drop autouse=True; a suite asks for the fixtures it needs by name",
+            )
     for attribute, value in vars(module).items():
         # pluggy registers a routine named pytest_*, or one marked with @pytest.hookimpl.
         if attribute.startswith("pytest_") or (
@@ -197,6 +237,40 @@ def _check_fixtures(module: ModuleType, shown: str) -> None:
                 f"{shown}: defines {min(clash)!r}, which is reserved for the kit's fixture",
                 hint="rename it; project_root, manifest, project and subject come from the kit",
             )
+
+
+class _PytestNames:
+    """Refuses a claimant fixture that replaces one pytest provides, once pytest's are known."""
+
+    def __init__(self, module: ModuleType, run: Run) -> None:
+        self.module = module
+        self.run = run
+
+    def pytest_sessionstart(self, session: pytest.Session) -> None:
+        provided = _provided_by_pytest(session.config, skip=(self.module, _plugin))
+        for name in sorted(_fixtures_in(self.module)):
+            if name in provided:
+                self.run.refusal = InvalidError(
+                    f"{FIXTURES.as_posix()}: defines {name!r}, a fixture pytest itself provides",
+                    hint="rename it: replacing it changes what every suite's tests are given",
+                )
+                raise pytest.UsageError(str(self.run.refusal))
+
+
+def _provided_by_pytest(config: pytest.Config, skip: tuple[object, ...]) -> set[str]:
+    """The fixtures pytest's own plugins define, read from the plugins registered for this run."""
+    # `request` isn't among them: pytest refuses a fixture of that name itself.
+    names: set[str] = set()
+    for plugin in config.pluginmanager.get_plugins():
+        if any(plugin is other for other in skip):
+            continue
+        # A module defines fixtures at module level; an object, such as legacypath's, in its class.
+        namespace = vars(plugin) if isinstance(plugin, ModuleType) else vars(type(plugin))
+        for value in namespace.values():
+            fixture = value.__func__ if isinstance(value, staticmethod | classmethod) else value
+            if isinstance(fixture, FixtureFunctionDefinition):
+                names.add(fixture.name)
+    return names
 
 
 def _report(what_and_why: str, hint: str | None) -> None:

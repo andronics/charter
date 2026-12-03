@@ -16,9 +16,12 @@ The kit isn't a sandbox: run it only on a project and dependencies you would run
 - **The claimant's package** is located without being imported, with one exception: for a definer claiming
   its own suite, that package is the suite's parent, so discovery imports it and its code runs. The
   `subject` fixture imports it when a suite asks.
-- **`tests/charter_fixtures.py`** is executed: it is the claimant's code. It may define fixtures only, so
-  that no hook of the claimant's can drop or rewrite a failing test; that check reads the module's names and
-  is not a sandbox.
+- **`tests/charter_fixtures.py`** is executed: it is the claimant's code. It may define fixtures a suite asks
+  for by name only, so that no hook, autouse fixture or replacement of a pytest fixture of the claimant's can
+  drop, rewrite or weaken a failing test; that check reads the module's names and is not a sandbox. The
+  project root is appended to `sys.path` for the run, so a module there can be imported, but an installed
+  package of the same name still wins.
+- **Assertions** must be on: Python with `-O` or `PYTHONOPTIMIZE` is refused, as it would pass every check.
 - **The claimant's pytest setup** isn't trusted with the verdict: its configuration, conftest files, plugins,
   `PYTEST_ADDOPTS` and `PYTEST_PLUGINS` are ignored. The runner removes those two variables from the process
   environment for the pytest call and restores them after it.

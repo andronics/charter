@@ -91,3 +91,32 @@ def test_the_environment_is_restored_even_when_the_run_raises(
         raise RuntimeError
     assert os.environ["PYTEST_ADDOPTS"] == "-x"
     assert "PYTEST_PLUGINS" not in os.environ
+
+
+def test_tests_with_one_node_id_in_two_suites_are_counted_apart(tmp_path: Path) -> None:
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    for directory in (first, second):
+        directory.mkdir()
+        (directory / "__init__.py").write_text("")
+    (first / "test_same.py").write_text("def test_t():\n    pass\n")
+    (second / "test_same.py").write_text(
+        "import pytest\n\ndef test_t():\n    pytest.exit('bye', returncode=0)\n"
+    )
+    root = tmp_path / "root"
+    root.mkdir()
+    tally = Tally({"a-v1": first, "b-v1": second})
+    code = int(pytest.main([str(first), str(second), *pytest_args({}, root)], plugins=[tally]))
+    reasons = tally.verdict(code)
+    assert "b-v1: test_same.py::test_t: no passing call" in reasons, reasons
+
+
+def test_a_suite_in_the_claimants_own_virtual_environment_is_collected(tmp_path: Path) -> None:
+    # Where `uv sync` puts it: under the root, below a .venv that pytest would otherwise skip.
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / ".venv" / "pyvenv.cfg").write_text("home = /usr\n")
+    directory = suite_at(tmp_path / ".venv" / "lib" / "site-packages" / "venv_suite")
+    tally = Tally({"s-v1": directory})
+    code = int(pytest.main(pytest_args({"s-v1": directory}, tmp_path), plugins=[tally]))
+    assert (code, tally.verdict(code)) == (0, [])
+    assert len(tally.passed) == 2

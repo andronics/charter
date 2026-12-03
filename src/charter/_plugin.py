@@ -24,6 +24,8 @@ class Run:
     project: Project | None = None
     # A CharterError from finding the project lazily: the command exits with its category.
     error: CharterError | None = None
+    # Why the run was refused once pytest's plugins were known: no test ran.
+    refusal: CharterError | None = None
 
 
 RUN = pytest.StashKey[Run]()

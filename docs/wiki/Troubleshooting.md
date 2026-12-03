@@ -94,8 +94,30 @@ The kit's own schema uses something its interpreter doesn't implement. This is a
 
 ### "tests/charter_fixtures.py: importing it: ..."
 
-Exit 1. The fixtures module raised, exited or skipped when imported. The message ends with its error; run it
-with `uv run python tests/charter_fixtures.py` to see the traceback.
+Exit 1. The fixtures module raised, exited or skipped when imported. The message ends with its error. To see
+the traceback, import it as the kit does, from its path with the project root on `sys.path`; from the root:
+
+```sh
+uv run python -c "import importlib.util as u, sys; s = u.spec_from_file_location('m', 'tests/charter_fixtures.py'); m = u.module_from_spec(s); sys.modules['m'] = m; s.loader.exec_module(m)"
+```
+
+`python tests/charter_fixtures.py` differs: it puts `tests/` on `sys.path` instead of the root, so an import
+of a sibling module works there and fails in the kit.
+
+### "tests/charter_fixtures.py: defines '...' with autouse: a role fixture runs only where asked for"
+
+Exit 3. An autouse fixture would run around every test of every claimed suite. Drop `autouse=True`: a suite
+asks for the fixtures its role needs by name.
+
+### "tests/charter_fixtures.py: defines '...', a fixture pytest itself provides"
+
+Exit 3. A fixture named `tmp_path`, `monkeypatch`, `capsys`, `caplog` or any other pytest provides would
+replace pytest's for every suite's tests. Rename it.
+
+### "python: assertions are off (-O or PYTHONOPTIMIZE): ..."
+
+Exit 1. Python is stripping `assert` statements, so every check in a suite would pass without running. Unset
+`PYTHONOPTIMIZE` and run without `-O`.
 
 ### "tests/charter_fixtures.py: defines '...': only fixtures are allowed, not hooks or plugins"
 
@@ -110,7 +132,10 @@ fixture (`@pytest.fixture(name=...)` counts).
 
 ## Why a run failed
 
-Exit 1, one line for each reason. `NODE` is a pytest node id, such as `test_x.py::test_y`.
+Exit 1, one line for each reason. `NODE` is a pytest node id, such as `test_x.py::test_y`, after the name of
+the suite that holds it, such as `demo-v1: test_x.py::test_y`: two suites outside the project can share a
+node id. When a suite also asked for a project that isn't installed, these lines come first and the run
+exits 4 with the "subject: ..." error last.
 
 ### "NODE: failed in call" (or "in setup", "in teardown"), "NODE: skipped in ..."
 
@@ -136,7 +161,8 @@ the suite brought.
 
 ### "NAME: collected nothing"
 
-A claimed suite has no tests, or its test files don't match `test_*.py`. Report it to the definer.
+A claimed suite has no tests, or its test files don't match `test_*.py`. Report it to the definer. Every
+subdirectory of a suite is searched, `build/`, `dist/` and dot-directories included.
 
 ### "NODE: no passing call"
 
@@ -144,7 +170,13 @@ A collected test never passed its call: the run was cut short, by `pytest.exit()
 
 ### "NODE: outside every claimed suite"
 
-pytest collected a test from outside every claimed suite's directory. Report it: this is a bug in the kit.
+pytest collected a test from outside every claimed suite's directory. A test file that is itself a symlink,
+as uv's `link-mode=symlink` installs them, still belongs to its suite. Report it: this is a bug in the kit.
+
+### "pytest: ended early: Exit: ..."
+
+Something called `pytest.exit()`, in a test, a fixture or its teardown, ending the session. pytest reports
+the exit code it was given, 0 included, so the kit fails it whatever that code.
 
 ### "pytest: exited N"
 

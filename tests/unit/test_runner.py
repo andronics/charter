@@ -1,6 +1,7 @@
 """The run end to end: a claimant in tmp_path, a definer's suite in a hand-written distribution."""
 
 import os
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -368,3 +369,137 @@ def test_an_interrupt_while_importing_the_fixtures_module_exits_130(
     suite(install, {"test_x.py": PASSES})
     files = {"tests/charter_fixtures.py": "raise KeyboardInterrupt\n"}
     assert run(role(tmp_path, files=files)).code == 130
+
+
+# Review findings: each was a way to pass, or fail, wrongly.
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {
+            "test_x.py": (
+                "import pytest\n\n@pytest.fixture\ndef ends():\n    yield\n"
+                "    pytest.exit('bye', returncode=0)\n\n"
+                "def test_t(ends):\n    pass\n"
+            )
+        },
+        {"test_x.py": "def test_t(ends_the_session):\n    pass\n"},
+    ],
+    ids=["suite-teardown", "claimant-session-fixture"],
+)
+def test_pytest_exit_in_a_teardown_fails_the_run(
+    install: Install, tmp_path: Path, run: Run, files: dict[str, str]
+) -> None:
+    suite(install, files)
+    ends = (
+        "import pytest\n\n@pytest.fixture(scope='session')\ndef ends_the_session():\n"
+        "    yield\n    pytest.exit('bye', returncode=0)\n"
+    )
+    outcome = run(role(tmp_path, files={"tests/charter_fixtures.py": ends}))
+    assert outcome.code == 1, outcome.err
+    assert "pytest: ended early: Exit: bye" in outcome.err
+
+
+@pytest.mark.parametrize("directory", ["build", "dist", "venv", ".hidden", "x.egg", "node_modules"])
+def test_tests_in_any_subdirectory_of_a_suite_run(
+    install: Install, tmp_path: Path, run: Run, directory: str
+) -> None:
+    fails = "def test_inner():\n    assert False\n"
+    suite(install, {"test_a.py": PASSES, f"{directory}/test_inner.py": fails})
+    outcome = run(role(tmp_path))
+    assert outcome.code == 1, outcome.err
+    assert "test_inner: failed in call" in outcome.err
+
+
+@pytest.mark.parametrize(
+    ("source", "why"),
+    [
+        (FIXTURES + "\n@pytest.fixture(autouse=True)\ndef everywhere():\n    pass\n", "autouse"),
+        (FIXTURES + "\n@pytest.fixture\ndef tmp_path():\n    return None\n", "pytest itself"),
+        (
+            FIXTURES + "\n@pytest.fixture(name='monkeypatch')\ndef mine():\n    return None\n",
+            "pytest itself",
+        ),
+        (FIXTURES + "\n@pytest.fixture\ndef capsys():\n    return None\n", "pytest itself"),
+        (FIXTURES + "\n@pytest.fixture\ndef tmpdir():\n    return None\n", "pytest itself"),
+        (FIXTURES + "\n@pytest.fixture\ndef caplog():\n    return None\n", "pytest itself"),
+    ],
+    ids=["autouse", "tmp_path", "renamed-monkeypatch", "capsys", "tmpdir", "caplog"],
+)
+def test_a_fixture_that_reaches_beyond_its_role_is_invalid(
+    install: Install, tmp_path: Path, run: Run, source: str, why: str
+) -> None:
+    suite(install, {"test_x.py": USES_CONFIG})
+    outcome = run(role(tmp_path, files={"tests/charter_fixtures.py": source}))
+    assert outcome.code == 3, outcome.err
+    assert "error: tests/charter_fixtures.py: defines " in outcome.err
+    assert why in outcome.err
+    assert "passed" not in outcome.out
+
+
+def test_suites_with_the_same_file_names_are_told_apart(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    suite(install, {"test_a.py": PASSES})
+    fails = "def test_passes():\n    assert False\n"
+    suite(install, {"test_a.py": fails}, contract="other-v1", package="other_suite")
+    outcome = run(claimant(tmp_path / "claimant", ["demo-v1", "other-v1"]))
+    assert outcome.code == 1
+    assert "error: other-v1: test_a.py::test_passes: failed in call" in outcome.err
+    assert "demo-v1: test_a.py::test_passes" not in outcome.err
+
+
+def test_a_symlinked_test_file_belongs_to_its_suite(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    store = tmp_path / "store"
+    store.mkdir()
+    (store / "test_linked.py").write_text(PASSES)
+    directory = suite(install, {"test_a.py": PASSES})
+    (directory / "test_linked.py").symlink_to(store / "test_linked.py")
+    outcome = run(role(tmp_path))
+    assert outcome.code == 0, outcome.err
+    assert "2 passed" in outcome.out
+
+
+def test_the_fixtures_module_can_import_a_helper_from_the_root(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    suite(install, {"test_x.py": USES_CONFIG})
+    files = {
+        "claimant_helpers.py": "SOURCE = {'a': 1}\n",
+        "tests/charter_fixtures.py": (
+            "import pytest\nfrom claimant_helpers import SOURCE\n\n"
+            "@pytest.fixture\ndef config_source():\n    return SOURCE\n"
+        ),
+    }
+    root = role(tmp_path, files=files)
+    (root / "sub").mkdir()
+    outcome = run(root / "sub")
+    assert outcome.code == 0, outcome.out + outcome.err
+    assert str(root.resolve()) not in sys.path
+
+
+def test_a_root_path_with_a_dollar_sign_is_not_expanded(
+    install: Install, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CHARTER_TEST_DIR", "elsewhere")
+    root = claimant(tmp_path / "a$CHARTER_TEST_DIR", ["demo-v1"])
+    source = (
+        "from pathlib import Path\n\ndef test_root(project_root):\n"
+        f"    assert project_root == Path({str(root.resolve())!r})\n"
+    )
+    suite(install, {"test_x.py": source})
+    outcome = run(root)
+    assert outcome.code == 0, outcome.out + outcome.err
+
+
+def test_the_verdict_is_printed_before_a_missing_subject(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    suite(install, {"test_x.py": SUBJECT, "test_y.py": "def test_fails():\n    assert False\n"})
+    outcome = run(claimant(tmp_path / "claimant", ["demo-v1"], name="subj"))
+    assert outcome.code == 4, outcome.err
+    assert "test_fails: failed in call" in outcome.err
+    assert outcome.err.rstrip().splitlines()[-2].startswith("error: subject: no installed package")

@@ -37,7 +37,9 @@ stderr as `error: <what failed>: <why>`, with a `hint:` line where there is a fi
 
 A run passes only when every collected test of every claimed suite passed. A failure, error, skip (a
 module-level `pytest.skip` or `importorskip` included), xfail, xpass, deselected test, suite that collects
-nothing or test that never reports a passing call fails it, whatever pytest's own exit code.
+nothing, test that never reports a passing call or `pytest.exit()` fails it, whatever pytest's own exit code.
+Every subdirectory of a suite is collected. Python run with `-O` or `PYTHONOPTIMIZE`, which strips `assert`,
+is refused (exit 1).
 
 | Code | When |
 |---|---|
@@ -80,9 +82,12 @@ def config_source() -> dict[str, int]:
     return {"retries": 3}
 ```
 
-It may define fixtures only. A name starting with `pytest_` (a hook, or `pytest_plugins`), a function marked
-`@pytest.hookimpl`, or any of the four names above, even through `@pytest.fixture(name=...)`, is exit 3: a
-hook could drop failing tests unseen.
+It may define fixtures a suite asks for by name, only. Each of these is exit 3, because it would act on
+every test of every claimed suite: a name starting with `pytest_` (a hook, or `pytest_plugins`); a function
+marked `@pytest.hookimpl`; an `autouse` fixture; a fixture named as one of the four above or one pytest
+itself provides (`tmp_path`, `monkeypatch`, `capsys` and the rest), even through `@pytest.fixture(name=...)`.
+The project root is on `sys.path` for the run, so the module can import a helper from it wherever the
+command is run from.
 
 ## The manifest
 

@@ -40,15 +40,21 @@ The suite reads the claimant's source and never imports it, except the modules i
    standard library name. Found here only with a `charter-vN` claim; otherwise by the `project` fixture, if a
    suite asks.
 5. **Fixtures:** `tests/charter_fixtures.py`, if present, is imported from its path under a private module
-   name, and refused if it defines a hook (`pytest_*` or `@pytest.hookimpl`) or one of the four reserved
-   fixture names.
+   name, with the root appended to `sys.path` for the run. It is refused if it defines a hook (`pytest_*` or
+   `@pytest.hookimpl`), an autouse fixture or one of the four reserved names; a fixture pytest's own plugins
+   provide is refused at session start, the first point those plugins are all known.
 6. **pytest**, in-process, once: the suites' directories as arguments, `-c charter/pytest.ini`, `--rootdir`
-   the claimant, `--noconftest`, `--disable-plugin-autoload` and `-p no:cacheprovider`, with
-   `PYTEST_ADDOPTS` and `PYTEST_PLUGINS` removed from the environment for the call and restored after it.
-   The plugins are `charter._plugin`, the tally and the fixtures module.
-7. **Verdict:** the tally records each collected test against the suite whose directory holds it, every
-   non-passing collection or test report, every deselection and every passing call. The run passes only with
-   pytest's exit code 0, no such report, no empty suite and a passing call for every collected test.
+   the claimant (relative to the working directory, as pytest expands `$NAME` in it), `--noconftest`,
+   `--confcutdir` the claimant (so pytest doesn't list every directory from `/` down to a suite),
+   `--disable-plugin-autoload` and `-p no:cacheprovider`, with `PYTEST_ADDOPTS` and `PYTEST_PLUGINS` removed
+   from the environment for the call and restored after it. `pytest.ini` empties `norecursedirs`, so no
+   subdirectory of a suite is skipped. The plugins are `charter._plugin`, the tally and the fixtures module.
+   Python running with `-O` is refused before any of this: it strips every `assert`.
+7. **Verdict:** the tally records each collected test, by its file's place and node id (two suites outside
+   the root can share a node id), against the suite whose directory holds it, the file's own symlink not
+   followed; every non-passing collection or test report; every deselection; every `pytest.exit()`; and every
+   passing call. The run passes only with pytest's exit code 0, no such report, no empty suite and a passing
+   call for every collected test. Each reason names its suite.
 
 Every failure is a `CharterError`, whose category gives the exit code; nothing is retried or cached. The
 command sets 130 itself, and only when pytest reported an exception of exactly `KeyboardInterrupt` or one

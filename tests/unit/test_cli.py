@@ -93,3 +93,16 @@ def test_python_dash_m_charter_runs_the_command() -> None:
         [sys.executable, "-m", "charter", "--version"], capture_output=True, text=True, check=False
     )
     assert (done.returncode, done.stdout) == (0, f"charter {charter.__version__}\n")
+
+
+def test_a_run_with_assertions_stripped_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[tool.charter]\ncontracts = ["demo-v1"]\n')
+    done = subprocess.run(
+        [sys.executable, "-O", "-m", "charter"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=tmp_path,
+    )
+    assert done.returncode == 1
+    assert done.stderr.startswith("error: python: assertions are off (-O or PYTHONOPTIMIZE)")
