@@ -7,7 +7,12 @@ readme = "README.md"
 requires-python = ">=3.13"
 license = "Unlicense"
 dependencies = [
+    # The runner calls it; 8.4 added --disable-plugin-autoload (design record 0002).
+    "pytest>=8.4",
 ]
+
+[project.entry-points."charter.suites"]
+charter-v1 = "charter.suite"
 
 [project.urls]
 Homepage = "https://github.com/andronics/charter"
@@ -16,6 +21,8 @@ Changelog = "https://github.com/andronics/charter/blob/main/CHANGELOG.md"
 
 [dependency-groups]
 dev = [
+    # The oracle for the stdlib schema interpreter; never a run-time dependency.
+    "jsonschema>=4.23",
     "mypy>=1.15",
     "pytest>=8.3",
     "pytest-cov>=6.0",
@@ -39,6 +46,8 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "S", "T20"]
 [tool.ruff.lint.per-file-ignores]
 # assert is how pytest checks; scripts print, and run git, by design.
 "tests/*" = ["S101"]
+# The suite is pytest tests too, shipped inside the package.
+"src/charter/suite/*" = ["S101"]
 "scripts/*" = ["T20", "S603", "S607"]
 
 [tool.mypy]

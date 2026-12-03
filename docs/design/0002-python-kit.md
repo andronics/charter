@@ -482,3 +482,4 @@ All four are decided as recommended (2026-12-03).
 | Date | Change |
 |---|---|
 | 2026-12-03 | Approved, with its open questions decided as recommended. |
+| 2026-12-03 | Decision 2: in the schema's `if`, `contracts` is also `"type": "array"` and `contains` `"type": "string"`, unlike the sketch. Without them a `contracts` that is not an array, or holds a non-string, was also told `'record' is required`. No verdict changes. |

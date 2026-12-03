@@ -4,6 +4,18 @@
 
 <!-- guidance: what this protects, from whom, and what is out of scope. What's exposed (ports, endpoints), who should be able to reach it, what it trusts (headers, upstreams, input files), and what an attacker gains if it is compromised. -->
 
+## What the kit trusts
+
+The kit isn't a sandbox: run it only on a project and dependencies you would run tests from.
+
+- **`record`** must resolve, symlinks followed, to a path inside the project root, so a manifest can't point
+  the kit at a file elsewhere.
+- **Suites** come from installed distributions that name them in `charter.suites`. Finding one imports its
+  parent package, so that package's code runs. Two distributions offering one identifier is an error, not a
+  choice.
+- **The claimant's package** is located without being imported, with one exception: for a definer claiming
+  its own suite, that package is the suite's parent, so discovery imports it and its code runs.
+
 ## Secrets
 
 - The library never reads, logs or stores credentials on its own: callers pass them in.
