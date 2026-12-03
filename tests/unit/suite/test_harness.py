@@ -6,13 +6,15 @@ import pytest
 
 import charter.suite
 from tests.unit.suite.builder import FILES, INIT, PACKAGE, PYPROJECT, RECORD
-from tests.unit.suite.harness import CHECKS, passes, violates
+from tests.unit.suite.harness import CHECKS, IMPORTING, passes, violates
 
 ATEXIT = {INIT: FILES[INIT] + "\nimport atexit\n"}
 
 
 def test_the_conforming_claimant_passes_every_check() -> None:
     passes({})
+    for clause in IMPORTING:
+        passes({}, clause)
 
 
 def test_every_clause_module_of_the_suite_has_a_harness_entry() -> None:

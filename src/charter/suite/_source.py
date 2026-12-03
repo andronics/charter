@@ -196,6 +196,20 @@ class SourceFile:
                 return frozenset(names[node.id] | stars)
         return frozenset({node.id} | stars)
 
+    def is_local(self, node: ast.expr) -> bool:
+        """Whether the name a chain starts with is bound below module level: a function's or
+        class's own, so the module's namespace says nothing of it."""
+        while isinstance(node, ast.Attribute):
+            node = node.value
+        if not isinstance(node, ast.Name):
+            return False
+        for depth, scope in enumerate(self._scopes(node)):
+            if depth and isinstance(scope, ast.ClassDef):
+                continue
+            if node.id in self._bindings.get(scope, {}):
+                return scope is not self.tree
+        return False
+
     def string_arguments(
         self, node: ast.AST, functions: frozenset[str], position: int, keyword: str | None = None
     ) -> list[str]:

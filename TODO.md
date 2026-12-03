@@ -20,7 +20,8 @@ Progress on [0001](docs/design/0001-module-charter.md), in order:
   - [x] Clauses 4 and 5; clause 8, import walk
   - [x] Clause 8: map any distribution (and editable installs) to its import names, so that one unmapped
     dependency no longer hides undeclared imports; cycles
-  - [ ] Clause 7, import half; clauses 2 (with the `charter-surface.json` format), 3 and 6
+  - [x] Clauses 3 and 6
+  - [ ] Clause 7, import half; clause 2 (with the `charter-surface.json` format)
 - [ ] Replace every `<!-- guidance -->` comment in docs/wiki/ (a Release PR is blocked until then)
 - [ ] Rehearsal release 0.1.0 (maintainer)
 - [ ] First modules (secrets, settings), then 1.0.0 (maintainer)
