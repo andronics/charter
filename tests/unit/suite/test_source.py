@@ -192,7 +192,7 @@ def test_a_parameter_shadows_an_import_but_not_in_its_default() -> None:
         n for n in ast.walk(source.tree) if isinstance(n, ast.Name) and n.id == "environ"
     )
     assert source.qualified_names(default) == {"os.environ"}
-    assert source.qualified_names(inside) == {"environ"}
+    assert source.qualified_names(inside) == frozenset()  # a local: not os.environ, nor a builtin
 
 
 def test_a_name_bound_to_two_imports_resolves_to_both() -> None:
@@ -423,6 +423,192 @@ def test_source_that_changed_since_import_is_an_error(make_package: Make) -> Non
         resolve_setup(f"{name}:configure", list_sources(root, name))
 
 
-def test_a_star_import_or_one_past_the_top_package_binds_nothing() -> None:
-    source = parse("from os import *\nfrom ... import far\nenviron\nfar", "a.mod")
-    assert [source.qualified_names(e) for e in expressions(source)] == [{"environ"}, {"far"}]
+# Review fixes
+
+
+def test_a_decorator_without_wraps_hides_the_def_and_is_an_error(make_package: Make) -> None:
+    name, root = make_package(
+        {
+            "__init__.py": """
+                def deco(function):
+                    def wrapper(*args):
+                        return function(*args)
+
+                    return wrapper
+
+
+                @deco
+                def configure():
+                    pass
+            """
+        }
+    )
+    with pytest.raises(SourceError, match=r"decorator without functools\.wraps"):
+        resolve_setup(f"{name}:configure", list_sources(root, name))
+
+
+def test_a_re_export_still_resolves_to_its_def(make_package: Make) -> None:
+    name, root = make_package(
+        {
+            "__init__.py": "from .impl import configure\nsetup = configure\n",
+            "impl.py": "def configure():\n    pass\n",
+        }
+    )
+    sources = list_sources(root, name)
+    for reference in (f"{name}:configure", f"{name}:setup"):
+        setup = resolve_setup(reference, sources)
+        assert (setup.source.module, setup.node.name) == (f"{name}.impl", "configure")
+
+
+@pytest.mark.parametrize(
+    ("content", "match"),
+    [
+        (b"def broken(:\n", "not valid Python"),
+        (b"x = 1\x00\n", "not valid Python"),
+    ],
+)
+def test_a_file_that_does_not_parse_is_an_error_naming_it(
+    make_package: Make, content: bytes, match: str
+) -> None:
+    name, root = make_package({"__init__.py": ""})
+    (root / "bad.py").write_bytes(content)
+    with pytest.raises(SourceError, match=rf"bad\.py: {match}"):
+        list_sources(root, name)
+
+
+def test_a_file_that_cannot_be_read_is_an_error_naming_it(
+    make_package: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name, root = make_package({"__init__.py": "", "bad.py": ""})
+    read_bytes = Path.read_bytes
+
+    def refuse(path: Path) -> bytes:
+        if path.name == "bad.py":
+            raise PermissionError(13, "Permission denied")
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+    with pytest.raises(SourceError, match=r"bad\.py: unreadable source: .*Permission denied"):
+        list_sources(root, name)
+
+
+def test_listing_follows_directory_symlinks_once(make_package: Make, tmp_path: Path) -> None:
+    name, root = make_package({"__init__.py": ""})
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "c.py").write_text("")
+    (root / "linked").symlink_to(outside, target_is_directory=True)
+    (root / "loop").symlink_to(root, target_is_directory=True)  # a cycle back to the package
+    assert [s.module for s in list_sources(root, name)] == [name, f"{name}.linked.c"]
+
+
+def test_a_lookup_that_exits_is_an_error(make_package: Make) -> None:
+    name, root = make_package(
+        {
+            "__init__.py": """
+                class Sneaky:
+                    def __getattr__(self, attribute):
+                        raise SystemExit(0)
+
+
+                thing = Sneaky()
+
+
+                def __getattr__(attribute):
+                    raise SystemExit(0)
+            """
+        }
+    )
+    sources = list_sources(root, name)
+    with pytest.raises(SourceError, match="raised SystemExit"):
+        resolve_setup(f"{name}:missing", sources)
+    with pytest.raises(SourceError, match="raised SystemExit"):
+        resolve_setup(f"{name}:thing", sources)  # unwrapping asks it for __wrapped__
+
+
+def test_a_star_import_offers_its_base_as_a_candidate() -> None:
+    source = parse("from os import *\nfrom ... import *\nenviron\ngetenv.x", "a.mod")
+    assert [source.qualified_names(e) for e in expressions(source)[:2]] == [
+        {"environ", "os.environ"},
+        {"getenv.x", "os.getenv.x"},
+    ]
+
+
+def test_a_global_import_in_a_function_binds_at_module_scope() -> None:
+    source = parse(
+        """
+        def setup():
+            global o
+            import os as o
+
+        def later():
+            return o.environ
+        """
+    )
+    assert source.qualified_names(first(source, ast.Attribute)) == {"os.environ"}
+
+
+@pytest.mark.parametrize(
+    "shadow",
+    [
+        "print = log.info",
+        "def print(*args): ...",
+        "class print: ...",
+        "for print in []: ...",
+        "with open('f') as print: ...",
+        "try: ...\nexcept Exception as print: ...",
+        "import logging as print",
+    ],
+)
+def test_a_local_binding_shadows_a_builtin_or_an_import(shadow: str) -> None:
+    source = parse(f"from os import environ\n{shadow}\nprint\nenviron\n")
+    names = [n for n in ast.walk(source.tree) if isinstance(n, ast.Name)]
+    *_, uses_print, uses_environ = sorted(names, key=lambda n: (n.lineno, n.col_offset))
+    assert "print" not in source.qualified_names(uses_print)
+    assert source.qualified_names(uses_environ) == {"os.environ"}
+
+
+def test_a_local_binding_in_a_function_shadows_a_module_import() -> None:
+    source = parse("import os\ndef f():\n    os = None\n    return os.environ\n")
+    assert source.qualified_names(first(source, ast.Attribute)) == frozenset()
+
+
+def test_an_unshadowed_builtin_resolves_to_itself() -> None:
+    source = parse("def f(x):\n    y = x\n    print(y)\n")
+    call = first(source, ast.Call)
+    assert source.qualified_names(call.func) == {"print"}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A comprehension's variable stays inside it; its first iterable is read outside.
+        ("import os as o\n[o for o in o.x]\no", {"os"}),
+        ("import os as o\n[o for o in o.x]\no.x", {"os.x"}),
+        # A walrus in a comprehension binds in the scope around it.
+        ("[(print := 1) for _ in ()]\nprint", set()),
+        # nonlocal binds in the enclosing function.
+        (
+            "def outer():\n    def inner():\n        nonlocal o\n        import os as o\n"
+            "    o = None\n    return o\no",
+            {"o"},
+        ),
+        ("match 1:\n    case {**print}: ...\nprint", set()),
+        ("f = lambda print: print\nprint", {"print"}),
+    ],
+)
+def test_comprehension_walrus_nonlocal_match_and_lambda_scopes(
+    text: str, expected: set[str]
+) -> None:
+    source = parse(text)
+    last = source.tree.body[-1]
+    assert isinstance(last, ast.Expr)
+    assert source.qualified_names(last.value) == expected
+
+
+def test_nonlocal_import_binds_in_the_enclosing_function() -> None:
+    source = parse(
+        "def outer():\n    o = None\n    def inner():\n        nonlocal o\n        import os as o\n"
+        "    return o.environ\n"
+    )
+    assert source.qualified_names(first(source, ast.Attribute)) == {"os.environ"}

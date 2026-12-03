@@ -7,6 +7,7 @@ decision 18). Only resolving a setup function imports, and only the module the m
 import ast
 import importlib
 import inspect
+import os
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import cached_property
@@ -17,8 +18,12 @@ from charter._errors import InvalidError
 
 type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 
-_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+_SCOPES = (*_FUNCTIONS, ast.ClassDef)
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 _TYPE_CHECKING = frozenset({"typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"})
+# A key no identifier can be: the bases of a scope's `from x import *`.
+_STAR = "*"
 # Enough for any real stack of decorators; a bound stops a pathological __wrapped__ chain.
 _MAX_UNWRAP = 100
 
@@ -54,19 +59,62 @@ class SourceFile:
 
     @cached_property
     def _bindings(self) -> dict[ast.AST, dict[str, set[str]]]:
-        """Per scope, what each imported (or parameter) name may stand for, in any order."""
+        """Per scope, what each name bound there may stand for, in any order.
+
+        An import adds its target. Any other binding (a parameter, an assignment, a def, a loop or
+        `with` target) adds the name with no target: a local, which is neither an import nor a
+        builtin. `_STAR` holds the bases of `from x import *`.
+        """
         bindings: dict[ast.AST, dict[str, set[str]]] = {}
+
+        def bind(node: ast.AST, name: str, target: str | None = None) -> None:
+            targets = bindings.setdefault(self._binding_scope(node, name), {}).setdefault(
+                name, set()
+            )
+            if target is not None:
+                targets.add(target)
+
         for node in ast.walk(self.tree):
             if isinstance(node, ast.Import | ast.ImportFrom):
-                scope = bindings.setdefault(self._scopes(node)[0], {})
                 for name, target in self._imported(node):
-                    scope.setdefault(name, set()).add(target)
-            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
-                # A parameter shadows a module-level import of the same name.
-                scope = bindings.setdefault(node, {})
+                    bind(node, name, target)
+            elif isinstance(node, _FUNCTIONS):
                 for arg in _parameters(node.args):
-                    scope.setdefault(arg.arg, set()).add(arg.arg)
+                    bindings.setdefault(node, {}).setdefault(arg.arg, set())
+                if not isinstance(node, ast.Lambda):
+                    bind(node, node.name)
+            elif isinstance(node, ast.ClassDef):
+                bind(node, node.name)
+            elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+                bind(node, node.id)
+            elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
+                bind(node, node.name)
+            elif isinstance(node, ast.MatchMapping) and node.rest:
+                bind(node, node.rest)
         return bindings
+
+    @cached_property
+    def _declared(self) -> dict[ast.AST, dict[str, type[ast.Global | ast.Nonlocal]]]:
+        """Per function, the names its `global` and `nonlocal` statements bind elsewhere."""
+        declared: dict[ast.AST, dict[str, type[ast.Global | ast.Nonlocal]]] = {}
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Global | ast.Nonlocal):
+                scope = declared.setdefault(self._scopes(node)[0], {})
+                scope.update(dict.fromkeys(node.names, type(node)))
+        return declared
+
+    def _binding_scope(self, node: ast.AST, name: str) -> ast.AST:
+        """The scope a binding of `name` at `node` lands in, after `global` and `nonlocal`."""
+        scopes = self._scopes(node)
+        if isinstance(self._parents.get(node), ast.NamedExpr):
+            # A walrus in a comprehension binds in the scope around it.
+            scopes = [s for s in scopes if not isinstance(s, _COMPREHENSIONS)]
+        declaration = self._declared.get(scopes[0], {}).get(name)
+        if declaration is ast.Global:
+            return self.tree
+        if declaration is ast.Nonlocal:
+            return next((s for s in scopes[1:] if isinstance(s, _FUNCTIONS)), self.tree)
+        return scopes[0]
 
     def _imported(self, node: ast.Import | ast.ImportFrom) -> Iterable[tuple[str, str]]:
         if isinstance(node, ast.Import):
@@ -81,7 +129,9 @@ class SourceFile:
         if base is None:
             return
         for alias in node.names:
-            if alias.name != "*":
+            if alias.name == "*":
+                yield _STAR, base
+            else:
                 yield alias.asname or alias.name, f"{base}.{alias.name}" if base else alias.name
 
     def _import_base(self, node: ast.ImportFrom) -> str | None:
@@ -98,9 +148,11 @@ class SourceFile:
     def _scopes(self, node: ast.AST) -> list[ast.AST]:
         """The scopes `node` is evaluated in, innermost first.
 
-        A function's decorators, defaults and annotations run in the enclosing scope, not its own.
+        A function's decorators, defaults and annotations run in the enclosing scope, not its own;
+        so does a comprehension's first iterable.
         """
         scopes: list[ast.AST] = []
+        grandchild: ast.AST | None = None
         child = node
         parent = self._parents.get(child)
         while parent is not None:
@@ -108,28 +160,35 @@ class SourceFile:
                 body = parent.body if isinstance(parent.body, list) else [parent.body]
                 if any(child is statement for statement in body):
                     scopes.append(parent)
-            child, parent = parent, self._parents.get(parent)
+            elif isinstance(parent, _COMPREHENSIONS):
+                outer = parent.generators[0]
+                if not (child is outer and grandchild is outer.iter):
+                    scopes.append(parent)
+            grandchild, child, parent = child, parent, self._parents.get(parent)
         scopes.append(self.tree)
         return scopes
 
     def qualified_names(self, node: ast.expr) -> frozenset[str]:
         """What a Name or Attribute chain names: after `import os as o`, `o.environ` is os.environ.
 
-        A name that isn't imported stands for itself (`print`). Several imports of one name in one
-        scope give every candidate. A call or subscript in the chain gives nothing.
+        A name bound nowhere stands for itself, so a builtin is itself (`print`). Several imports
+        of one name in one scope give every candidate, and `from x import *` adds `x.name`. A local
+        that isn't an import, or a call or subscript in the chain, gives nothing.
         """
         if isinstance(node, ast.Attribute):
             return frozenset(f"{base}.{node.attr}" for base in self.qualified_names(node.value))
         if not isinstance(node, ast.Name):
             return frozenset()
+        stars: set[str] = set()
         for depth, scope in enumerate(self._scopes(node)):
             # A class body's names aren't visible to the functions inside it.
             if depth and isinstance(scope, ast.ClassDef):
                 continue
-            targets = self._bindings.get(scope, {}).get(node.id)
-            if targets:
-                return frozenset(targets)
-        return frozenset({node.id})
+            names = self._bindings.get(scope, {})
+            stars |= {f"{base}.{node.id}" if base else node.id for base in names.get(_STAR, ())}
+            if node.id in names:
+                return frozenset(names[node.id] | stars)
+        return frozenset({node.id} | stars)
 
     def in_type_checking(self, node: ast.AST) -> bool:
         """Whether `node` is in the body of an `if TYPE_CHECKING:` (typing's, not a local flag)."""
@@ -152,7 +211,8 @@ def _parameters(args: ast.arguments) -> list[ast.arg]:
 def list_sources(package_dir: Path, package: str, exclude: Iterable[str] = ()) -> list[SourceFile]:
     """Every `.py` file under `package_dir`, parsed, leaving out the suite subpackages in `exclude`.
 
-    `rglob`, not `pkgutil`, which misses a directory without `__init__.py`. `__main__.py` is in.
+    Not `pkgutil`, which misses a directory without `__init__.py`. `__main__.py` is in, and
+    directory symlinks are followed.
     """
     prefix = f"{package}."
     excluded = [
@@ -162,10 +222,7 @@ def list_sources(package_dir: Path, package: str, exclude: Iterable[str] = ()) -
         for name in exclude
         if name == package or name.startswith(prefix)
     ]
-    paths = sorted(
-        (p for p in package_dir.rglob("*.py") if p.is_file()),
-        key=lambda p: p.relative_to(package_dir).parts,
-    )
+    paths = sorted(_python_files(package_dir), key=lambda p: p.relative_to(package_dir).parts)
     sources = []
     for path in paths:
         if any(path.is_relative_to(directory) for directory in excluded):
@@ -173,11 +230,45 @@ def list_sources(package_dir: Path, package: str, exclude: Iterable[str] = ()) -
         parts = path.relative_to(package_dir).with_suffix("").parts
         if parts[-1] == "__init__":
             parts = parts[:-1]
-        tree = ast.parse(path.read_bytes(), filename=str(path))  # bytes: the coding cookie applies
-        sources.append(SourceFile(path=path, module=".".join((package, *parts)), tree=tree))
+        sources.append(SourceFile(path=path, module=".".join((package, *parts)), tree=_parse(path)))
     if not sources:
         raise SourceError(f"{package}: no Python source under {package_dir}")
     return sources
+
+
+def _python_files(package_dir: Path) -> list[Path]:
+    """Every `.py` file, through directory symlinks, each real directory once (a link may loop)."""
+    files: list[Path] = []
+    seen: set[Path] = set()
+    pending = [package_dir]
+    while pending:
+        directory = pending.pop()
+        real = directory.resolve()
+        if real in seen:
+            continue
+        seen.add(real)
+        try:
+            entries = list(os.scandir(directory))
+        except OSError as error:
+            raise SourceError(f"{directory}: unreadable source: {error}") from error
+        for entry in entries:
+            path = directory / entry.name
+            if entry.is_dir():  # follows symlinks
+                pending.append(path)
+            elif entry.name.endswith(".py") and entry.is_file():
+                files.append(path)
+    return files
+
+
+def _parse(path: Path) -> ast.Module:
+    try:
+        source = path.read_bytes()
+    except OSError as error:
+        raise SourceError(f"{path}: unreadable source: {error}") from error
+    try:
+        return ast.parse(source, filename=str(path))  # bytes: the coding cookie applies
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as error:
+        raise SourceError(f"{path}: not valid Python: {error}") from error
 
 
 @dataclass(frozen=True)
@@ -221,15 +312,23 @@ def resolve_setup(reference: str, sources: Sequence[SourceFile]) -> SetupFunctio
         try:
             # Static on a class, so a classmethod or property comes back as itself, not its result.
             obj = inspect.getattr_static(obj, part) if inspect.isclass(obj) else getattr(obj, part)
+            obj = _unwrap(obj, reference)
+        except (KeyboardInterrupt, SourceError):
+            raise
         except AttributeError:
             raise SourceError(f"{reference!r}: {owner} has no attribute {part!r}") from None
-        obj = _unwrap(obj, reference)
+        except BaseException as error:  # the claimant's __getattr__ may exit or skip
+            raise SourceError(
+                f"{reference!r}: looking up {part!r} on {owner} raised {error!r}"
+            ) from error
         owner = f"{owner}.{part}"
     if not isinstance(obj, FunctionType):
         raise SourceError(f"{reference!r}: not a function but {type(obj).__name__}")
     if obj.__code__.co_name == "<lambda>":
         raise SourceError(f"{reference!r}: a lambda has no body to exempt; use def")
-    return SetupFunction(reference, obj, *_find_def(reference, obj, sources))
+    source, node = _find_def(reference, obj, sources)
+    _check_not_hidden(reference, module_name, qualname, node, sources)
+    return SetupFunction(reference, obj, source, node)
 
 
 def _unwrap(obj: object, reference: str) -> object:
@@ -248,6 +347,41 @@ def _unwrap(obj: object, reference: str) -> object:
                 return obj
             obj = unwrapped
     raise SourceError(f"{reference!r}: more than {_MAX_UNWRAP} wrappers")
+
+
+def _check_not_hidden(
+    reference: str, module: str, qualname: str, found: FunctionNode, sources: Sequence[SourceFile]
+) -> None:
+    """Refuse a def the reference names that isn't the function it resolved to.
+
+    A decorator without `functools.wraps` leaves its wrapper where the def was, and exempting the
+    wrapper's body would exempt the wrong code. A re-export names no def of its own, so it passes.
+    """
+    source = next((s for s in sources if s.module == module), None)
+    if source is None:
+        return
+    named = _def_at(source.tree.body, qualname.split("."))
+    if named is not None and named is not found:
+        raise SourceError(
+            f"{reference!r}: the def at {source.path}:{named.lineno} is hidden by a decorator"
+            " without functools.wraps"
+        )
+
+
+def _def_at(body: list[ast.stmt], parts: list[str]) -> FunctionNode | ast.ClassDef | None:
+    """The last def or class named `parts[0]` among `body`'s statements, then down `parts[1:]`."""
+    found: FunctionNode | ast.ClassDef | None = None
+    pending = list(body)
+    while pending:
+        statement = pending.pop(0)
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            if statement.name == parts[0]:
+                found = statement
+        else:  # a def under `if` or `try` is still at this level
+            pending += [c for c in ast.iter_child_nodes(statement) if isinstance(c, ast.stmt)]
+    if found is None or len(parts) == 1:
+        return found
+    return _def_at(found.body, parts[1:]) if isinstance(found, ast.ClassDef) else None
 
 
 def _find_def(
