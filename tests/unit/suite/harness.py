@@ -11,8 +11,11 @@ from pathlib import Path
 from charter._discovery import Project, find_project
 from charter._manifest import Manifest, read_manifest
 from charter.suite import test_clause_01_record as clause_01
+from charter.suite import test_clause_04_configuration as clause_04
+from charter.suite import test_clause_05_observability as clause_05
 from charter.suite import test_clause_07_lifecycle as clause_07
-from charter.suite._source import Finding, project_sources
+from charter.suite import test_clause_08_dependencies as clause_08
+from charter.suite._source import Finding, project_sources, setup_functions
 from tests.unit.suite.builder import Patch, built
 
 Check = Callable[[Path, Manifest, Project], list[Finding]]
@@ -25,11 +28,32 @@ def _clause_01(root: Path, manifest: Manifest, project: Project) -> list[Finding
     ]
 
 
+def _clause_04(root: Path, manifest: Manifest, project: Project) -> list[Finding]:
+    sources = project_sources(project)
+    return clause_04.check_configuration(sources, setup_functions(manifest.setup, sources))
+
+
+def _clause_05(root: Path, manifest: Manifest, project: Project) -> list[Finding]:
+    sources = project_sources(project)
+    setup = setup_functions(manifest.setup, sources)
+    return [*clause_05.check_output(sources, setup), *clause_05.check_telemetry(sources)]
+
+
 def _clause_07(root: Path, manifest: Manifest, project: Project) -> list[Finding]:
     return clause_07.check_lifecycle(project_sources(project))
 
 
-CHECKS: dict[int, Check] = {1: _clause_01, 7: _clause_07}
+def _clause_08(root: Path, manifest: Manifest, project: Project) -> list[Finding]:
+    return clause_08.check_project(project, project_sources(project))
+
+
+CHECKS: dict[int, Check] = {
+    1: _clause_01,
+    4: _clause_04,
+    5: _clause_05,
+    7: _clause_07,
+    8: _clause_08,
+}
 
 
 def findings(patch: Patch) -> dict[int, list[Finding]]:

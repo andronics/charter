@@ -2,12 +2,19 @@
 
 import pytest
 
-from tests.unit.suite.builder import FILES, PACKAGE, PYPROJECT, RECORD
+from tests.unit.suite.builder import CONFIG, FILES, PACKAGE, PYPROJECT, RECORD
 from tests.unit.suite.harness import passes, violates
+
+ENTRY = f'"{PACKAGE}.config:resolve"'
 
 
 def with_setup(reference: str) -> str:
     return FILES[PYPROJECT].replace(f"{PACKAGE}.config:resolve", reference)
+
+
+def and_setup(reference: str) -> str:
+    """Beside the real entry, so that clause 4 still has its exemption."""
+    return FILES[PYPROJECT].replace(ENTRY, f'{ENTRY}, "{reference}"')
 
 
 def test_a_missing_record_is_found() -> None:
@@ -29,11 +36,12 @@ def test_a_directory_is_not_a_record() -> None:
     ids=["attribute", "module", "form", "class"],
 )
 def test_a_setup_entry_that_names_no_function_is_found(reference: str, fragment: str) -> None:
-    violates(1, {PYPROJECT: with_setup(reference)}, fragment)
+    violates(1, {PYPROJECT: and_setup(reference)}, fragment)
 
 
 def test_a_module_with_no_setup_functions_passes() -> None:
-    passes({PYPROJECT: FILES[PYPROJECT].replace(f'setup = ["{PACKAGE}.config:resolve"]\n', "")})
+    pure = FILES[CONFIG].replace("os.environ if environ is None else environ", "environ or {}")
+    passes({PYPROJECT: FILES[PYPROJECT].replace(f"setup = [{ENTRY}]\n", ""), CONFIG: pure})
 
 
 def test_a_setup_function_re_exported_by_the_package_passes() -> None:

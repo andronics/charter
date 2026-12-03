@@ -129,6 +129,11 @@ Metadata-Version: 2.1
 Name: demo-dep
 Version: 1.0.0
 """,
+    # What clause 8 maps the distribution to its import name from.
+    f"site/{DEPENDENCY}-1.0.0.dist-info/RECORD": f"""\
+{DEPENDENCY}/__init__.py,,
+{DEPENDENCY}-1.0.0.dist-info/METADATA,,
+""",
 }
 
 # Files to write over the conforming ones, by path from the root; None leaves one out.

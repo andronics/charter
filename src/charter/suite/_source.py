@@ -24,6 +24,9 @@ _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 _SCOPES = (*_FUNCTIONS, ast.ClassDef)
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 _TYPE_CHECKING = frozenset({"typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"})
+_IMPORT_CALLS = frozenset(
+    {"__import__", "builtins.__import__", "importlib.__import__", "importlib.import_module"}
+)
 # A key no identifier can be: the bases of a scope's `from x import *`.
 _STAR = "*"
 # Enough for any real stack of decorators; a bound stops a pathological __wrapped__ chain.
@@ -191,6 +194,34 @@ class SourceFile:
             if node.id in names:
                 return frozenset(names[node.id] | stars)
         return frozenset({node.id} | stars)
+
+    def string_arguments(
+        self, node: ast.AST, functions: frozenset[str], position: int, keyword: str | None = None
+    ) -> list[str]:
+        """The literals a call of one of `functions` is given at `position` or as `keyword`."""
+        if not isinstance(node, ast.Call) or not self.qualified_names(node.func) & functions:
+            return []
+        arguments = node.args[position : position + 1]
+        arguments += [k.value for k in node.keywords if keyword and k.arg == keyword]
+        return [
+            a.value for a in arguments if isinstance(a, ast.Constant) and isinstance(a.value, str)
+        ]
+
+    def imported(self, node: ast.AST) -> list[str]:
+        """The absolute names `node` imports: `from a import b` gives `a.b`, `b` a module or not.
+
+        A relative statement is resolved against this module. An `import_module` or `__import__`
+        call counts only with a literal, absolute name.
+        """
+        if isinstance(node, ast.Import):
+            return [alias.name for alias in node.names]
+        if isinstance(node, ast.ImportFrom):
+            base = self._import_base(node)
+            if base is None:
+                return []
+            return [base if a.name == "*" else f"{base}.{a.name}" for a in node.names]
+        names = self.string_arguments(node, _IMPORT_CALLS, 0, "name")
+        return [name for name in names if name and not name.startswith(".")]
 
     def in_type_checking(self, node: ast.AST) -> bool:
         """Whether `node` is in the body of an `if TYPE_CHECKING:` (typing's, not a local flag)."""
@@ -406,6 +437,24 @@ def _defs_at(body: list[ast.stmt], parts: list[str]) -> list[FunctionNode | ast.
         return found
     classes = [node for node in found if isinstance(node, ast.ClassDef)]
     return [d for node in classes for d in _defs_at(node.body, parts[1:])]
+
+
+def setup_functions(
+    references: Iterable[str], sources: Sequence[SourceFile]
+) -> list[SetupFunction]:
+    """The setup entries that resolve. One that doesn't exempts nothing, and clause 1 reports it."""
+    found = []
+    for reference in references:
+        try:
+            found.append(resolve_setup(reference, sources))
+        except SourceError:
+            continue
+    return found
+
+
+def exempt(node: ast.AST, setup: Iterable[SetupFunction]) -> bool:
+    """Whether `node` is in the body of a setup function."""
+    return any(function.covers(node) for function in setup)
 
 
 def _find_def(

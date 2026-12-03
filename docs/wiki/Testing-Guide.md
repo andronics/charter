@@ -43,7 +43,8 @@ No test builds, installs or downloads anything:
 
 - **The conforming claimant:** `tests/unit/suite/builder.py` writes a module that meets the charter from string
   literals: `pyproject.toml`, scope record, surface snapshot, `src/` package and hand-written dist-info. No
-  violating source is committed: a test patches a file by its path.
+  violating source is committed: a test patches a file by its path. A file a dist-info's `RECORD` lists must
+  be written too: `importlib.metadata` drops the missing ones.
 - **The harness:** `tests/unit/suite/harness.py`. `violates(clause, patch, fragment)` requires that clause's
   check to report the fragment and every other to stay clean. `passes(patch)` requires no finding at all, for
   what only looks like a violation and for known gaps, whose test names say what is missed.

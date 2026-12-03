@@ -100,10 +100,19 @@ the other clauses of [the charter](https://github.com/andronics/charter/blob/mai
 | Clause | Checked | Not seen |
 |---|---|---|
 | 1 | The file `record` names exists; each `setup` entry names a function of the module (this imports the package and the module named) | What the record says |
+| 4 | No `os.environ`, `os.environb`, `os.getenv` or `os.getenvb`, imported or used, and no `from os import *`, outside the body of a `setup` function. A listed function's defaults and decorators, and the helpers it calls, are outside it | Indirect reads: `getattr(os, "environ")`, `os.path.expandvars` and `expanduser`, `os` assigned to another name, `import_module("os")`. That values arrive as typed records |
+| 5 | Outside the body of a `setup` function: no use of the builtin `print`; no `logging.basicConfig`, `logging.disable`, `dictConfig` or `fileConfig`; no call of a method named `addHandler`, `removeHandler`, `setLevel`, `setFormatter` or `handlers.clear`; no `.handlers` or `.propagate` set or deleted. Anywhere, setup functions and `TYPE_CHECKING` blocks included: no import of `opentelemetry.sdk` or `opentelemetry.exporter`. The receiver's type isn't known, so those methods and attributes are found on any object, your own `self.handlers` too | A bound method called by another name, `getattr`, `handlers.append`, `disabled`, `level`, `captureWarnings`, `sys.stdout`, another library's `print`. Secrets in records |
+| 8, imports only | Every import, at any depth, and `import_module` or `__import__` given an absolute literal: the standard library, the module itself or a declared dependency (`Requires-Dist`, extras included). Never `charter`, an installed suite's package, or the module's own suite. `TYPE_CHECKING` blocks are exempt | Cycles; a relative or computed name given by call. While any declared dependency can't be mapped to its import name (see below), no undeclared import is found. That the record names each dependency |
 | 7, source only | No `__del__` spelled as a name anywhere (a def, `X.__del__ = f`, a keyword) or given to `setattr` as a literal; no import of `atexit`, `__import__`, `importlib.__import__` and `importlib.import_module` given the literal `"atexit"` (as `name=` too) included. Setup functions and `TYPE_CHECKING` blocks are not exempt | `weakref.finalize`, signal handlers, `__del__` given as a string any other way. What importing does isn't checked yet |
 
 Every `.py` file of the package is read, `__main__.py` included, except the suites the module publishes
-itself. A failure lists each place as `path:line: clause N: <why>`.
+itself. A failure lists each place as `path:line: clause N: <why>`. A `setup` entry that doesn't resolve
+(clause 1) exempts nothing.
+
+For clause 8, a dependency is mapped to its import name only when it is installed and its one top-level
+package or module has the distribution's name (lower-cased, `-` and `.` as `_`). Not handled yet: a different
+or second name (PyYAML's `yaml`), namespace packages, editable installs, and dependencies that aren't
+installed or record no files.
 
 ## The manifest
 
