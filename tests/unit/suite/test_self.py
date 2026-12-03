@@ -37,7 +37,7 @@ def listed(findings: list[Finding]) -> str:
 def test_the_claim(manifest: Manifest) -> None:
     assert manifest == Manifest(
         contracts=("charter-v1",),
-        record="docs/design/0002-python-kit.md",
+        record="docs/design/0003-charter-scope.md",
         setup=("charter._cli:main",),
     )
 

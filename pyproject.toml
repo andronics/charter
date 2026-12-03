@@ -18,7 +18,7 @@ charter-v1 = "charter.suite"
 # checks it, without clause 3 until 1.0.0.
 [tool.charter]
 contracts = ["charter-v1"]
-record = "docs/design/0002-python-kit.md"
+record = "docs/design/0003-charter-scope.md"
 # The command alone reads the environment. The surface writer is in the suite, which isn't bound.
 setup = ["charter._cli:main"]
 

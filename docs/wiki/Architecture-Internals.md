@@ -104,7 +104,7 @@ other escaped letter or digit, lookarounds, `.`) are refused.
 
 ## charter's own claim
 
-charter claims `charter-v1` itself (`[tool.charter]`, with design record 0002 as its scope record). Its one
+charter claims `charter-v1` itself (`[tool.charter]`, with design record 0003 as its scope record). Its one
 setup function is `charter._cli:main`, and `charter-surface.json` holds its three exported names. The surface
 writer's `main` isn't listed: it is in `charter.suite`, which clauses 4 to 8 don't bind. A unit test runs the
 check functions on the project, all but clause 3's, because a 0.1.0 release would fail it; `python -m charter`

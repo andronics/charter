@@ -25,6 +25,9 @@ says nothing about these. Cite a line by its id; an id is `R<clause>.<n>`.
 - [ ] **R4.3** Gap: no indirect read of the environment outside a setup function (`getattr`,
   `os.path.expandvars` or `expanduser`, `os` under an assigned name, `os` imported by call).
 
+charter itself falls short of R4.2: its command reads `os.environ` itself, because pytest does
+([0003](design/0003-charter-scope.md)).
+
 ## 5. Observability
 
 - [ ] **R5.1** No log record holds a secret.
