@@ -24,7 +24,15 @@ No test builds, installs or downloads anything:
 - **Fake distributions:** the `install` fixture (`tests/unit/conftest.py`) writes a `.dist-info` directory and
   package files under `tmp_path` and puts them on `sys.path`, where `importlib.metadata` finds their entry
   points. It removes the modules a test imported.
-- **Fake claimants:** a `pyproject.toml` written into `tmp_path`.
+- **Fake claimants:** `claimant()` (`tests/unit/conftest.py`) writes a `pyproject.toml` with `[tool.charter]`,
+  and any other files such as `tests/charter_fixtures.py`, into `tmp_path`.
+- **Fake suites:** a definer is a fake distribution whose `charter.suites` entry point names a package of test
+  modules given as source. `install(..., plugins=...)` adds `pytest11` entry points, to prove the run doesn't
+  load them.
+- **The command:** the `run` fixture calls `main()` in-process from the claimant's directory and returns the
+  exit code, stdout and stderr. pytest runs inside the outer pytest (design record 0002, V11), so the run
+  counts towards coverage. Each way a run could pass silently has a case in `tests/unit/test_runner.py`;
+  what the command can't provoke (a deselection, `--co`) is in `tests/unit/test_tally.py`.
 - **The schema:** `tests/unit/test_schema_differential.py` runs the kit's interpreter and `jsonschema` (a
   development dependency only) over one corpus of manifests. A new schema keyword needs a case that fails
   without it.

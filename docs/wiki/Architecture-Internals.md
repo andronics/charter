@@ -16,14 +16,19 @@ How charter works inside: for contributors, reviewers and AI assistants. User-fa
 | `charter/manifest-v1.schema.json` | The shipped copy of `schema/manifest-v1.schema.json`; a test keeps the two byte-identical |
 | `charter/_manifest.py` | Finds the root, reads and validates `[tool.charter]`, contains `record` |
 | `charter/_discovery.py` | Suites by entry point, the claimant's package and its own suites |
+| `charter/_plugin.py` | The four fixtures every suite may ask for, at module level; the runner's results reach them through `config.stash` |
+| `charter/_tally.py` | A pytest plugin that counts every report and gives the verdict |
+| `charter/_cli.py` | `main()`: the flags, the run, the isolated pytest call and the exit code |
+| `charter/__main__.py` | One line: `raise SystemExit(main())` |
+| `charter/pytest.ini` | The only pytest configuration a run reads: `xfail_strict`, and a summary of every non-pass |
 | `charter/suite/` | `charter-v1`'s suite: no tests in it yet |
 | `charter/suite/_source.py` | The source model charter-v1's checks share: findings, the package's files, import aliases, `TYPE_CHECKING` blocks, setup functions |
 
-The suite reads the claimant's source and never imports it, except the modules its manifest's `setup` entries name. Files are listed with `rglob`, not `pkgutil`, so a directory without `__init__.py` and `__main__.py` are checked too, and the claimant's own suite subpackages are left out. Names resolve per scope through the file's imports (`import os as o` makes `o.environ` read as `os.environ`). A setup function is exempt only in its body: its decorators and default arguments run at import, so they're checked like any other code.
+The suite reads the claimant's source and never imports it, except the modules its manifest's `setup` entries name. Files are listed by walking the package with `os.scandir`, following directory symlinks and visiting each real directory once, not with `pkgutil`, so a directory without `__init__.py` and `__main__.py` are checked too, and the claimant's own suite subpackages are left out. Names resolve per scope through the file's imports (`import os as o` makes `o.environ` read as `os.environ`). A setup function is exempt only in its body: its decorators and default arguments run at import, so they're checked like any other code.
 
 ## Data flow
 
-The runner that joins these steps isn't built yet. The pieces it will call:
+`python -m charter` runs `main()`, which takes these steps in order:
 
 1. **Root** (`find_root`): the nearest directory, from the working directory up, with a `pyproject.toml`.
 2. **Manifest** (`read_manifest`): `[tool.charter]` is read with `tomllib`, checked against the shipped
@@ -32,9 +37,36 @@ The runner that joins these steps isn't built yet. The pieces it will call:
    and its directory found with `importlib.util.find_spec`, which imports the suite's parents, not the suite.
 4. **Subject** (`find_project`): `[project] name`, lower-cased with runs of `-`, `_` and `.` made `_`, names
    the import package, which is found without importing it. It must have an `__init__` and not carry a
-   standard library name.
+   standard library name. Found here only with a `charter-vN` claim; otherwise by the `project` fixture, if a
+   suite asks.
+5. **Fixtures:** `tests/charter_fixtures.py`, if present, is imported from its path under a private module
+   name. Before any claimant or definer code is imported (step 3 on), the working directory, which
+   `python -m` puts first, is taken off `sys.path` and the root appended; both are restored after. It is
+   refused if it defines a hook (`pytest_*` or
+   `@pytest.hookimpl`), an autouse fixture or one of the four reserved names; a fixture pytest's own plugins
+   provide is refused at session start, the first point those plugins are all known.
+6. **pytest**, in-process, once: the suites' directories as arguments, relative to the working directory
+   (pytest reads `[` and `::` in one as a test selection; one that still has them is refused),
+   `-c charter/pytest.ini`, `--rootdir`
+   the claimant (relative to the working directory, as pytest expands `$NAME` in it), `--noconftest`,
+   `--confcutdir` the claimant (so pytest doesn't list every directory from `/` down to a suite),
+   `--disable-plugin-autoload` and `-p no:cacheprovider`, with `PYTEST_ADDOPTS` and `PYTEST_PLUGINS` removed
+   from the environment for the call and restored after it. `pytest.ini` empties `norecursedirs`, so no
+   subdirectory of a suite is skipped. The plugins are `charter._plugin`, the tally and the fixtures module.
+   Python running with `-O` is refused before any of this: it strips every `assert`.
+7. **Verdict:** the tally records each collected test, by its file's place and node id (two suites outside
+   the root can share a node id), against the suite whose directory holds it, the file's own symlink not
+   followed; every non-passing collection or test report; every test module or `Test*` class that yields no
+   test, and every pytest collection warning; every deselection; every `pytest.exit()`; every plugin
+   registered while tests run; and every passing call. The run passes only with pytest's exit code 0, no such report, no empty suite and a passing
+   call for every collected test. Each reason names its suite.
 
-Every failure is a `CharterError`; nothing is retried or cached.
+Every failure is a `CharterError`, whose category gives the exit code; nothing is retried or cached. The
+command sets 130 itself, and only when pytest reported an exception of exactly `KeyboardInterrupt` or one
+reached `main()`: pytest exits 2 for Ctrl-C and for collection errors alike, and calls the same hook for
+`pytest.exit()`. Wherever the kit imports code of a claimant's or a definer's (a suite's parent, the fixtures
+module, the subject), any `BaseException` but `KeyboardInterrupt` becomes a failure, so a `sys.exit(0)` or a
+`pytest.skip` on import can't end or skip the run. Anything else escaping `main()` is exit 1.
 
 The schema interpreter reads the schema itself, so the manifest has one definition. It raises on any keyword,
 type or dialect it doesn't implement, even one no manifest would reach. A `pattern` means what it means in
