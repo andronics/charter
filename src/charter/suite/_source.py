@@ -6,6 +6,7 @@ decision 18). Only resolving a setup function imports, and only the module the m
 
 import ast
 import importlib
+import importlib.util
 import inspect
 import os
 from collections.abc import Iterable, Sequence
@@ -14,6 +15,7 @@ from functools import cached_property
 from pathlib import Path
 from types import FunctionType, MethodType
 
+from charter._discovery import Project
 from charter._errors import InvalidError
 
 type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
@@ -236,6 +238,14 @@ def list_sources(package_dir: Path, package: str, exclude: Iterable[str] = ()) -
     return sources
 
 
+def project_sources(project: Project) -> list[SourceFile]:
+    """The claimant's source, as clauses 4 to 8 bind it: without the suites it publishes."""
+    spec = importlib.util.find_spec(project.package)  # found, not imported
+    if spec is None or spec.origin is None:
+        raise SourceError(f"{project.package}: no installed package")
+    return list_sources(Path(spec.origin).parent, project.package, project.suite_packages)
+
+
 def _python_files(package_dir: Path) -> list[Path]:
     """Every `.py` file, through directory symlinks, each real directory once (a link may loop)."""
     files: list[Path] = []
@@ -352,36 +362,50 @@ def _unwrap(obj: object, reference: str) -> object:
 def _check_not_hidden(
     reference: str, module: str, qualname: str, found: FunctionNode, sources: Sequence[SourceFile]
 ) -> None:
-    """Refuse a def the reference names that isn't the function it resolved to.
+    """Refuse a function that is none of the defs the reference names.
 
     A decorator without `functools.wraps` leaves its wrapper where the def was, and exempting the
-    wrapper's body would exempt the wrong code. A re-export names no def of its own, so it passes.
+    wrapper's body would exempt the wrong code. Several defs may share the name (a property's
+    setter, the branches of an `if` or `try`): any of them will do. A re-export names no def of
+    its own, so it passes.
     """
     source = next((s for s in sources if s.module == module), None)
     if source is None:
         return
-    named = _def_at(source.tree.body, qualname.split("."))
-    if named is not None and named is not found:
+    named = _defs_at(source.tree.body, qualname.split("."))
+    if named and found not in named:
         raise SourceError(
-            f"{reference!r}: the def at {source.path}:{named.lineno} is hidden by a decorator"
+            f"{reference!r}: the def at {source.path}:{named[-1].lineno} is hidden by a decorator"
             " without functools.wraps"
         )
 
 
-def _def_at(body: list[ast.stmt], parts: list[str]) -> FunctionNode | ast.ClassDef | None:
-    """The last def or class named `parts[0]` among `body`'s statements, then down `parts[1:]`."""
-    found: FunctionNode | ast.ClassDef | None = None
-    pending = list(body)
+def _defs_at(body: list[ast.stmt], parts: list[str]) -> list[FunctionNode | ast.ClassDef]:
+    """Every def or class named `parts[0]` among `body`'s statements, then down `parts[1:]`.
+
+    None where the name is also imported there: the import may be what answers to it, as in
+    `try: from .fast import f` with a fallback def.
+    """
+    found: list[FunctionNode | ast.ClassDef] = []
+    pending: list[ast.AST] = list(body)
     while pending:
-        statement = pending.pop(0)
-        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            if statement.name == parts[0]:
-                found = statement
-        else:  # a def under `if` or `try` is still at this level
-            pending += [c for c in ast.iter_child_nodes(statement) if isinstance(c, ast.stmt)]
-    if found is None or len(parts) == 1:
+        node = pending.pop(0)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            if node.name == parts[0]:
+                found.append(node)
+        elif isinstance(node, ast.Import | ast.ImportFrom):
+            if any((alias.asname or alias.name) == parts[0] for alias in node.names):
+                return []
+        else:  # a def under `if`, `try`, `except` or `case` is still at this level
+            pending += [
+                child
+                for child in ast.iter_child_nodes(node)
+                if isinstance(child, ast.stmt | ast.excepthandler | ast.match_case)
+            ]
+    if len(parts) == 1:
         return found
-    return _def_at(found.body, parts[1:]) if isinstance(found, ast.ClassDef) else None
+    classes = [node for node in found if isinstance(node, ast.ClassDef)]
+    return [d for node in classes for d in _defs_at(node.body, parts[1:])]
 
 
 def _find_def(

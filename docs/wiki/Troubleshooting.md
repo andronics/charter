@@ -202,9 +202,35 @@ the exit code it was given, 0 included, so the kit fails it whatever that code.
 pytest's own exit code wasn't 0. With a reason above, that is its cause; alone, read pytest's report. 3 is
 an internal error, such as a test module calling `sys.exit()` on import.
 
+## What `charter-v1` finds
+
+A failed clause lists each place as `path:line: clause N: <why>`.
+
+### "...: clause 1: no such file: [tool.charter] record names the scope record"
+
+Write the scope record, or correct `record`: it is a file's path from the project root.
+
+### "...: clause 1: setup ..."
+
+A `setup` entry doesn't name a function of the module. The rest of the line is one of the messages under
+[What the suite can't read](#what-the-suite-cant-read). The path is `pyproject.toml`; the line is always 1.
+
+### "...: clause 7: `__del__`: ..."
+
+The source spells `__del__`: a method, an assignment to it, or `setattr` with that string. Release the
+resource in an explicit stop, or make the class a context manager.
+
+### "...: clause 7: imports atexit: ..."
+
+Nothing is released in an exit hook, setup functions included. Have the application call an explicit stop.
+
 ## What the suite can't read
 
 The charter-v1 suite reads the claimant's source and its `setup` entries. These messages fail a test:
+
+### "PACKAGE: no installed package"
+
+The project's package could no longer be found when the suite looked for its source. Run `uv sync`.
 
 ### "PACKAGE: no Python source under ..."
 

@@ -5,16 +5,19 @@ import itertools
 import sys
 import textwrap
 from collections.abc import Callable, Iterator
+from importlib.metadata import distribution
 from pathlib import Path
 
 import pytest
 
+from charter._discovery import Project
 from charter.suite._source import (
     Finding,
     SetupFunction,
     SourceError,
     SourceFile,
     list_sources,
+    project_sources,
     resolve_setup,
 )
 
@@ -445,6 +448,87 @@ def test_a_decorator_without_wraps_hides_the_def_and_is_an_error(make_package: M
     )
     with pytest.raises(SourceError, match=r"decorator without functools\.wraps"):
         resolve_setup(f"{name}:configure", list_sources(root, name))
+
+
+@pytest.mark.parametrize(
+    ("text", "reference", "line"),
+    [
+        (
+            """\
+            class Settings:
+                @property
+                def level(self):
+                    return 1
+
+                @level.setter
+                def level(self, value):
+                    pass
+            """,
+            "Settings.level",
+            3,
+        ),
+        ("if True:\n    def f(): ...\nelse:\n    def f(): ...\n", "f", 2),
+        ("if False:\n    def f(): ...\nelse:\n    def f(): ...\n", "f", 4),
+        ("try:\n    def f(): ...\nexcept ImportError:\n    def f(): ...\n", "f", 2),
+        (
+            "try:\n    import charter_absent\n\n    def f(): ...\n"
+            "except ImportError:\n    def f(): ...\n",
+            "f",
+            6,
+        ),
+        (
+            "if True:\n    class C:\n        def f(self): ...\n"
+            "else:\n    class C:\n        def f(self): ...\n",
+            "C.f",
+            3,
+        ),
+    ],
+    ids=["property-setter", "if", "else", "try", "except", "class-in-if"],
+)
+def test_any_of_the_same_named_defs_may_be_the_setup_function(
+    make_package: Make, text: str, reference: str, line: int
+) -> None:
+    name, root = make_package({"__init__.py": text})
+    assert resolve_setup(f"{name}:{reference}", list_sources(root, name)).node.lineno == line
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "if True:\n    @deco\n    def f(): ...\nelse:\n    def f(): ...\n",
+        "try:\n    import charter_absent\nexcept ImportError:\n    @deco\n    def f(): ...\n",
+        "def f(): ...\nf = deco(f)\n",
+    ],
+    ids=["if", "except", "reassigned"],
+)
+def test_a_wrapper_among_several_defs_is_still_an_error(make_package: Make, text: str) -> None:
+    deco = "def deco(function):\n    def wrapper():\n        function()\n\n    return wrapper\n\n\n"
+    name, root = make_package({"__init__.py": deco + text})
+    with pytest.raises(SourceError, match=r"decorator without functools\.wraps"):
+        resolve_setup(f"{name}:f", list_sources(root, name))
+
+
+def test_an_import_with_a_fallback_def_resolves_to_the_import(make_package: Make) -> None:
+    name, root = make_package(
+        {
+            "__init__.py": (
+                "try:\n    from .fast import f\nexcept ImportError:\n    def f(): ...\n"
+            ),
+            "fast.py": "def f(): ...\n",
+        }
+    )
+    assert resolve_setup(f"{name}:f", list_sources(root, name)).source.module == f"{name}.fast"
+
+
+@pytest.mark.parametrize("package", ["charter_no_such_package", "charter_namespace"])
+def test_a_project_whose_package_has_no_source_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, package: str
+) -> None:
+    (tmp_path / "charter_namespace").mkdir()  # a spec with no origin
+    monkeypatch.syspath_prepend(str(tmp_path))
+    project = Project(distribution=distribution("charter"), package=package, suite_packages=())
+    with pytest.raises(SourceError, match=f"{package}: no installed package"):
+        project_sources(project)
 
 
 def test_a_re_export_still_resolves_to_its_def(make_package: Make) -> None:

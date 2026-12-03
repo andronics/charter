@@ -92,6 +92,19 @@ For the run the working directory is taken off `sys.path` and the project root a
 import a helper from the root wherever the command is run from, and an installed package wins over a
 directory of the same name. A fixture that registers a pytest plugin while tests run fails the run.
 
+## What `charter-v1` checks
+
+The suite is being built clause by clause: so far it passes a module that meets these, and says nothing of
+the other clauses of [the charter](https://github.com/andronics/charter/blob/main/docs/design/0001-module-charter.md).
+
+| Clause | Checked | Not seen |
+|---|---|---|
+| 1 | The file `record` names exists; each `setup` entry names a function of the module (this imports the package and the module named) | What the record says |
+| 7, source only | No `__del__` spelled as a name anywhere (a def, `X.__del__ = f`, a keyword) or given to `setattr` as a literal; no import of `atexit`, `__import__`, `importlib.__import__` and `importlib.import_module` given the literal `"atexit"` (as `name=` too) included. Setup functions and `TYPE_CHECKING` blocks are not exempt | `weakref.finalize`, signal handlers, `__del__` given as a string any other way. What importing does isn't checked yet |
+
+Every `.py` file of the package is read, `__main__.py` included, except the suites the module publishes
+itself. A failure lists each place as `path:line: clause N: <why>`.
+
 ## The manifest
 
 A claimant says what it claims in its `pyproject.toml`:

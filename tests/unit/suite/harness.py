@@ -1,0 +1,59 @@
+"""Run every clause's check on the conforming claimant with a patch over it.
+
+Each clause of charter-v1 that has a suite module has an entry in CHECKS, calling the same pure
+functions its tests assert on; test_harness.py fails on a module without one.
+"""
+
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+
+from charter._discovery import Project, find_project
+from charter._manifest import Manifest, read_manifest
+from charter.suite import test_clause_01_record as clause_01
+from charter.suite import test_clause_07_lifecycle as clause_07
+from charter.suite._source import Finding, project_sources
+from tests.unit.suite.builder import Patch, built
+
+Check = Callable[[Path, Manifest, Project], list[Finding]]
+
+
+def _clause_01(root: Path, manifest: Manifest, project: Project) -> list[Finding]:
+    return [
+        *clause_01.check_record(root, manifest.record),
+        *clause_01.check_setup(root, manifest.setup, project_sources(project)),
+    ]
+
+
+def _clause_07(root: Path, manifest: Manifest, project: Project) -> list[Finding]:
+    return clause_07.check_lifecycle(project_sources(project))
+
+
+CHECKS: dict[int, Check] = {1: _clause_01, 7: _clause_07}
+
+
+def findings(patch: Patch) -> dict[int, list[Finding]]:
+    """Each clause's findings for the patched claimant."""
+    with tempfile.TemporaryDirectory() as directory, built(Path(directory), patch) as root:
+        manifest = read_manifest(root)
+        project = find_project(root)
+        return {clause: check(root, manifest, project) for clause, check in CHECKS.items()}
+
+
+def _listed(found: dict[int, list[Finding]]) -> str:
+    return "\n".join(str(f) for each in found.values() for f in each) or "(no findings)"
+
+
+def violates(clause: int, patch: Patch, fragment: str) -> None:
+    """`clause`'s check reports `fragment`, under its own number, and every other stays clean."""
+    found = findings(patch)
+    reported = [f for f in found.get(clause, []) if f.clause == clause and fragment in str(f)]
+    assert reported, f"clause {clause} didn't report {fragment!r}:\n{_listed(found)}"
+    others = {number: each for number, each in found.items() if number != clause and each}
+    assert not others, f"other clauses reported:\n{_listed(others)}"
+
+
+def passes(patch: Patch) -> None:
+    """No clause reports anything: a false positive guarded against, or a known gap."""
+    found = findings(patch)
+    assert not any(found.values()), f"expected no findings:\n{_listed(found)}"
