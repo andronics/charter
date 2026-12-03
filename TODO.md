@@ -11,7 +11,7 @@ Progress on [0001](docs/design/0001-module-charter.md), in order:
 - [x] First pull request reviewed and merged
 - [x] [Record 0002](docs/design/0002-python-kit.md), the Python kit, approved
 - [x] Kit: manifest check, suite discovery
-- [ ] Kit: runner (fixtures, verdict, isolated pytest call, `python -m charter`)
+- [x] Kit: runner (fixtures, verdict, isolated pytest call, `python -m charter`)
 - [ ] Prove the kit on a scratch module rendered from the templates
 - [ ] Suite: a check for each clause, then an adversarial review
 - [ ] Replace every `<!-- guidance -->` comment in docs/wiki/ (a Release PR is blocked until then)

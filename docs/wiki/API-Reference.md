@@ -2,10 +2,9 @@
 
 ## Public API
 
-Three names are exported from `charter`. Importing it loads neither pytest nor the suite. The kit is being
-built to [design record 0002](https://github.com/andronics/charter/blob/main/docs/design/0002-python-kit.md):
-it can check a manifest and find suites, but **it can't run them yet**, and no public function does either. The
-types are public so that a suite can annotate its fixtures.
+The kit's interface is the command below. Three names are exported from `charter`, so that a suite can
+annotate its fixtures; importing it loads neither pytest nor the suite. The kit is built to
+[design record 0002](https://github.com/andronics/charter/blob/main/docs/design/0002-python-kit.md).
 
 | Name | What it is |
 |---|---|
@@ -20,6 +19,70 @@ from charter import Manifest
 def claims_charter(manifest: Manifest) -> bool:
     return any(contract.startswith("charter-v") for contract in manifest.contracts)
 ```
+
+## The command
+
+```sh
+uv run python -m charter            # run every suite the manifest claims
+uv run python -m charter --version  # charter <kit version>
+uv run python -m charter --help
+```
+
+It takes no other flag and no argument: the manifest is its only input, so no invocation runs less than is
+claimed. It finds the project from the working directory up, reads `[tool.charter]`, finds each claimed suite
+and runs them all in one pytest call that reads none of the project's pytest configuration, conftest files,
+plugins or `PYTEST_ADDOPTS`/`PYTEST_PLUGINS`. pytest's report goes to stdout; the kit's own lines go to
+stderr as `error: <what failed>: <why>`, with a `hint:` line where there is a fix, and end with
+`charter: <suites>: every test passed` on a pass.
+
+A run passes only when every collected test of every claimed suite passed. A failure, error, skip (a
+module-level `pytest.skip` or `importorskip` included), xfail, xpass, deselected test, suite that collects
+nothing or test that never reports a passing call fails it, whatever pytest's own exit code.
+
+| Code | When |
+|---|---|
+| 0 | Every claimed suite ran and every collected test passed |
+| 1 | Anything else fails the verdict, collection errors included; `tests/charter_fixtures.py` or a suite's parent package fails on import; the kit failed unexpectedly |
+| 2 | An unknown flag or an argument |
+| 3 | No `[tool.charter]`; a manifest the schema rejects; `record` outside the root; a suite entry point that isn't a package; a reserved name or a hook in `tests/charter_fixtures.py`; `pyproject.toml` that isn't valid TOML or has no `[project] name` where one is needed |
+| 4 | No `pyproject.toml` up to `/`; a claimed suite not installed; the project's package or distribution not found |
+| 5 | Two installed distributions offer the same suite |
+| 130 | Interrupted (Ctrl-C) |
+
+## Fixtures a suite may ask for
+
+| Fixture | Type | Holds |
+|---|---|---|
+| `project_root` | `pathlib.Path` | The project's root: the nearest directory with a `pyproject.toml` |
+| `manifest` | `charter.Manifest` | The validated `[tool.charter]` table |
+| `project` | `charter.Project` | The installed project: its distribution, import package and own suites |
+| `subject` | `types.ModuleType` | The project's package, imported on first use |
+
+All four are session-scoped. With a `charter-vN` claim the project is found before pytest starts; otherwise
+only when a suite asks for `project` or `subject`, so a project that only claims a role contract needn't be
+an installable package. A package that fails to import fails the tests that asked for `subject`.
+
+A suite can't have a `conftest.py` or rely on a third-party pytest plugin: its fixtures go in its test
+modules, or in a helper module they import.
+
+### Role fixtures: `tests/charter_fixtures.py`
+
+A role contract's suite asks for fixtures by name; the claimant supplies them in `tests/charter_fixtures.py`,
+which the kit loads from its path as a pytest plugin (`tests/` needn't be a package, and nothing else in it is
+loaded):
+
+```python
+import pytest
+
+
+@pytest.fixture
+def config_source() -> dict[str, int]:
+    return {"retries": 3}
+```
+
+It may define fixtures only. A name starting with `pytest_` (a hook, or `pytest_plugins`), a function marked
+`@pytest.hookimpl`, or any of the four names above, even through `@pytest.fixture(name=...)`, is exit 3: a
+hook could drop failing tests unseen.
 
 ## The manifest
 

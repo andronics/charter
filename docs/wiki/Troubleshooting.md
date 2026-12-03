@@ -6,8 +6,23 @@
 
 ## Common problems
 
-These are the messages of the `CharterError`s the kit raises. The command that will print them isn't built
-yet.
+`python -m charter` prints each problem to stderr as `error: <what failed>: <why>`, with a `hint:` line where
+there is a fix; pytest's own report, above them on stdout, has the tracebacks. The exit code says which kind
+of problem it is: see [API Reference](API-Reference).
+
+### "command line: ..."
+
+Exit 2. The command takes no flag but `--help` and `--version`, and no argument: what it runs comes from
+`[tool.charter]` alone.
+
+### "charter: interrupted"
+
+Exit 130: Ctrl-C, or a test or imported module that raised `KeyboardInterrupt` itself.
+
+### "charter: unexpected ...: ..."
+
+Exit 1. The kit failed in a way it doesn't expect, or something it ran raised past it. This is a bug in the
+kit, or in what the message names: report it.
 
 ### "project root: no pyproject.toml in ... or above"
 
@@ -76,6 +91,67 @@ directory or a single module doesn't count.
 ### "schema: unsupported keyword ..." (or "dialect", "type", "pattern")
 
 The kit's own schema uses something its interpreter doesn't implement. This is a bug in the kit: report it.
+
+### "tests/charter_fixtures.py: importing it: ..."
+
+Exit 1. The fixtures module raised, exited or skipped when imported. The message ends with its error; run it
+with `uv run python tests/charter_fixtures.py` to see the traceback.
+
+### "tests/charter_fixtures.py: defines '...': only fixtures are allowed, not hooks or plugins"
+
+Exit 3. The module has a name starting with `pytest_` (a hook, or `pytest_plugins`) or a function marked
+`@pytest.hookimpl`. It may supply fixtures only; a hook could hide failing tests. Move it out: the kit loads
+nothing else of the project's pytest setup.
+
+### "tests/charter_fixtures.py: defines '...', which is reserved for the kit's fixture"
+
+Exit 3. `project_root`, `manifest`, `project` and `subject` come from the kit. Rename the attribute or the
+fixture (`@pytest.fixture(name=...)` counts).
+
+## Why a run failed
+
+Exit 1, one line for each reason. `NODE` is a pytest node id, such as `test_x.py::test_y`.
+
+### "NODE: failed in call" (or "in setup", "in teardown"), "NODE: skipped in ..."
+
+The test failed, errored or skipped. pytest's summary names it, and the traceback is above it. A role fixture
+missing from `tests/charter_fixtures.py` shows as "failed in setup", with pytest's "fixture '...' not found".
+"subject: importing PACKAGE: ...", in a test's traceback, means the project's package failed to import. A
+skip fails the run too: a suite has no optional tests.
+
+### "NODE: failed while collecting" or "NODE: skipped while collecting"
+
+A test module couldn't be imported, or skipped itself whole with a module-level `pytest.skip` or
+`pytest.importorskip`. pytest exits 0 on the second; the kit doesn't.
+
+### "NODE: xfail or xpass"
+
+A test marked `xfail` failed as expected, or passed with `strict=False`. Either way it wasn't a pass. One
+marked plain `xfail` that passes is "failed in call": the kit sets `xfail_strict`.
+
+### "NODE: deselected"
+
+Something deselected the test. The kit ignores `-k`, `-m` and `PYTEST_ADDOPTS`, so this is a plugin or hook
+the suite brought.
+
+### "NAME: collected nothing"
+
+A claimed suite has no tests, or its test files don't match `test_*.py`. Report it to the definer.
+
+### "NODE: no passing call"
+
+A collected test never passed its call: the run was cut short, by `pytest.exit()` for example.
+
+### "NODE: outside every claimed suite"
+
+pytest collected a test from outside every claimed suite's directory. Report it: this is a bug in the kit.
+
+### "pytest: exited N"
+
+pytest's own exit code wasn't 0. With a reason above, that is its cause; alone, read pytest's report. 3 is
+an internal error, such as a test module calling `sys.exit()` on import.
+
+## What the suite can't read
 
 The charter-v1 suite reads the claimant's source and its `setup` entries. These messages fail a test:
 

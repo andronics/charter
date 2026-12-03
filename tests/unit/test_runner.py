@@ -1,0 +1,370 @@
+"""The run end to end: a claimant in tmp_path, a definer's suite in a hand-written distribution."""
+
+import os
+from collections.abc import Mapping
+from pathlib import Path
+
+import pytest
+
+from tests.unit.conftest import Install, Run, claimant
+
+PASSES = "def test_passes():\n    pass\n"
+
+
+def suite(
+    install: Install,
+    tests: Mapping[str, str],
+    *,
+    contract: str = "demo-v1",
+    package: str = "demo_suite",
+) -> Path:
+    """A definer offering `contract`, whose suite package holds `tests` (file name to source)."""
+    modules = {f"{package}/__init__.py": "", **{f"{package}/{n}": s for n, s in tests.items()}}
+    return install(f"{package}-definer", suites={contract: package}, modules=modules) / package
+
+
+def role(tmp_path: Path, files: Mapping[str, str] | None = None) -> Path:
+    """A role-only claimant: not a module, not installed, claiming demo-v1."""
+    return claimant(tmp_path / "claimant", ["demo-v1"], files=files)
+
+
+def test_a_claim_whose_every_test_passes_exits_0(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    suite(install, {"test_a.py": PASSES, "test_b.py": PASSES})
+    outcome = run(role(tmp_path))
+    assert outcome.code == 0, outcome.err
+    assert "2 passed" in outcome.out
+    assert outcome.err.startswith("charter: demo-v1: every test passed")
+
+
+@pytest.mark.parametrize(
+    ("source", "reason"),
+    [
+        ("def test_fails():\n    assert False\n", "test_fails: failed in call"),
+        (
+            "import pytest\n\n@pytest.mark.skip(reason='later')\ndef test_skipped():\n    pass\n",
+            "test_skipped: skipped in setup",
+        ),
+        (
+            "import pytest\n\ndef test_skips():\n    pytest.skip('not here')\n",
+            "test_skips: skipped in call",
+        ),
+        (
+            "import pytest\n\n@pytest.mark.xfail\ndef test_x():\n    assert False\n",
+            "test_x: xfail or xpass",
+        ),
+        (
+            "import pytest\n\n@pytest.mark.xfail(strict=False)\ndef test_x():\n    pass\n",
+            "test_x: xfail or xpass",
+        ),
+        (
+            "import pytest\n\n@pytest.mark.xfail\ndef test_x():\n    pass\n",
+            "test_x: failed in call",
+        ),
+        (
+            "import pytest\n\n@pytest.fixture\ndef broken():\n    yield\n    raise RuntimeError\n\n"
+            "def test_t(broken):\n    pass\n",
+            "test_t: failed in teardown",
+        ),
+        (
+            "import pytest\npytest.skip('whole module', allow_module_level=True)\n",
+            "test_x.py: skipped while collecting",
+        ),
+        (
+            "import pytest\npytest.importorskip('a_module_nobody_has')\n",
+            "test_x.py: skipped while collecting",
+        ),
+        ("def test_x(:\n", "test_x.py: failed while collecting"),
+        ("import sys\nsys.exit(0)\n", "pytest: exited 3"),
+        (
+            "import pytest\n\ndef test_ends():\n    pytest.exit('done', returncode=0)\n\n"
+            "def test_never_runs():\n    pass\n",
+            "test_never_runs: no passing call",
+        ),
+        ("import sys\n\ndef test_t():\n    sys.exit(0)\n", "test_t: failed in call"),
+        (
+            "import pytest\npytest.exit('done', returncode=0)\n",
+            "test_x.py: failed while collecting",
+        ),
+    ],
+    ids=[
+        "fail",
+        "skip-mark",
+        "skip-call",
+        "xfail",
+        "xpass",
+        "xpass-strict",
+        "teardown",
+        "module-skip",
+        "importorskip",
+        "syntax-error",
+        "module-sys-exit",
+        "pytest-exit-in-test",
+        "sys-exit-in-test",
+        "pytest-exit-in-module",
+    ],
+)
+def test_anything_but_a_pass_fails_the_run(
+    install: Install, tmp_path: Path, run: Run, source: str, reason: str
+) -> None:
+    suite(install, {"test_x.py": source, "test_ok.py": PASSES})
+    outcome = run(role(tmp_path))
+    assert outcome.code == 1, outcome.err
+    assert reason in outcome.err
+    assert "error: " in outcome.err
+
+
+def test_a_suite_that_collects_nothing_fails_beside_one_that_passes(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    suite(install, {"test_a.py": PASSES})
+    suite(install, {"helpers.py": PASSES}, contract="empty-v1", package="empty_suite")
+    outcome = run(claimant(tmp_path / "claimant", ["demo-v1", "empty-v1"]))
+    assert outcome.code == 1
+    assert "error: empty-v1: collected nothing" in outcome.err
+
+
+def test_a_real_interrupt_exits_130(install: Install, tmp_path: Path, run: Run) -> None:
+    suite(install, {"test_x.py": "def test_t():\n    raise KeyboardInterrupt\n"})
+    outcome = run(role(tmp_path))
+    assert outcome.code == 130
+    assert "interrupted" in outcome.err
+
+
+def test_a_subclass_of_keyboard_interrupt_is_not_ctrl_c(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    source = "class Stop(KeyboardInterrupt):\n    pass\n\ndef test_t():\n    raise Stop\n"
+    suite(install, {"test_x.py": source})
+    assert run(role(tmp_path)).code == 1
+
+
+# Isolation (decision 10): nothing of the claimant's pytest setup reaches the run.
+
+DROP_ALL = (
+    "def pytest_collection_modifyitems(items):\n    items[:] = []\n"
+    "def pytest_runtest_setup(item):\n    raise RuntimeError('claimant hook ran')\n"
+)
+
+
+def test_the_claimants_pytest_configuration_is_ignored(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    root = role(tmp_path, files={"conftest.py": DROP_ALL, "tests/conftest.py": DROP_ALL})
+    with (root / "pyproject.toml").open("a") as file:
+        file.write('[tool.pytest.ini_options]\naddopts = "-k nothing_matches -x"\n')
+    suite(install, {"test_a.py": PASSES})
+    outcome = run(root)
+    assert outcome.code == 0, outcome.err
+    assert not (root / ".pytest_cache").exists()
+
+
+def test_a_conftest_in_the_suite_is_not_loaded(install: Install, tmp_path: Path, run: Run) -> None:
+    suite(install, {"test_a.py": PASSES, "conftest.py": DROP_ALL})
+    assert run(role(tmp_path)).code == 0
+
+
+def test_a_pytest_plugin_installed_beside_the_claimant_is_not_loaded(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    install("dropper", plugins={"dropper": "dropper"}, modules={"dropper.py": DROP_ALL})
+    suite(install, {"test_a.py": PASSES})
+    assert run(role(tmp_path)).code == 0
+
+
+def test_pytest_environment_variables_are_ignored_and_restored(
+    install: Install, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install("dropper", modules={"dropper.py": DROP_ALL})
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k nothing_matches")
+    monkeypatch.setenv("PYTEST_PLUGINS", "dropper")
+    suite(install, {"test_a.py": PASSES})
+    assert run(role(tmp_path)).code == 0
+    assert os.environ["PYTEST_ADDOPTS"] == "-k nothing_matches"
+    assert os.environ["PYTEST_PLUGINS"] == "dropper"
+
+
+# The fixtures every suite may ask for.
+
+
+def test_the_root_and_manifest_fixtures_hold_what_the_runner_read(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    root = role(tmp_path)
+    source = (
+        "from pathlib import Path\nimport charter\n\n"
+        "def test_root(project_root):\n"
+        f"    assert project_root == Path({str(root.resolve())!r})\n\n"
+        "def test_manifest(manifest):\n"
+        "    assert manifest == charter.Manifest(contracts=('demo-v1',), record=None)\n"
+    )
+    suite(install, {"test_x.py": source})
+    (root / "sub").mkdir()
+    outcome = run(root / "sub")
+    assert outcome.code == 0, outcome.out
+
+
+SUBJECT = (
+    "import charter\n\n"
+    "def test_project(project):\n"
+    "    assert isinstance(project, charter.Project)\n"
+    "    assert project.package == 'subj'\n\n"
+    "def test_subject(subject):\n"
+    "    assert subject.ANSWER == 42\n"
+)
+
+
+def test_a_role_suite_may_ask_for_the_project_and_subject(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    install("subj", modules={"subj/__init__.py": "ANSWER = 42\n"})
+    suite(install, {"test_x.py": SUBJECT})
+    outcome = run(claimant(tmp_path / "claimant", ["demo-v1"], name="subj"))
+    assert outcome.code == 0, outcome.out
+
+
+def test_a_missing_subject_a_suite_asks_for_is_not_found(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    suite(install, {"test_x.py": SUBJECT})
+    outcome = run(claimant(tmp_path / "claimant", ["demo-v1"], name="subj"))
+    assert outcome.code == 4, outcome.err
+    assert "error: subject: no installed package 'subj'" in outcome.err
+
+
+def test_a_charter_claim_finds_the_subject_before_pytest_runs(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    suite(install, {"test_x.py": PASSES})
+    root = claimant(tmp_path / "claimant", ["charter-v1", "demo-v1"], name="subj", record="r.md")
+    outcome = run(root)
+    assert outcome.code == 4
+    assert outcome.out == ""
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "raise RuntimeError('broken')\n",
+        "import sys\nsys.exit(0)\n",
+        "import pytest\npytest.exit('bye', returncode=0)\n",
+        "import pytest\npytest.skip('no', allow_module_level=True)\n",
+    ],
+    ids=["error", "sys-exit", "pytest-exit", "skip"],
+)
+def test_a_subject_that_fails_to_import_fails_its_tests(
+    install: Install, tmp_path: Path, run: Run, source: str
+) -> None:
+    install("subj", modules={"subj/__init__.py": source})
+    suite(install, {"test_x.py": "def test_subject(subject):\n    pass\n"})
+    outcome = run(claimant(tmp_path / "claimant", ["demo-v1"], name="subj"))
+    assert outcome.code == 1, outcome.err
+    assert "subject: importing subj: " in outcome.out
+    assert "test_subject: failed in setup" in outcome.err
+
+
+def test_an_interrupt_while_importing_the_subject_exits_130(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    install("subj", modules={"subj/__init__.py": "raise KeyboardInterrupt\n"})
+    suite(install, {"test_x.py": "def test_subject(subject):\n    pass\n"})
+    assert run(claimant(tmp_path / "claimant", ["demo-v1"], name="subj")).code == 130
+
+
+# Role fixtures: tests/charter_fixtures.py (decision 11).
+
+USES_CONFIG = "def test_config(config_source):\n    assert config_source == {'a': 1}\n"
+FIXTURES = "import pytest\n\n@pytest.fixture\ndef config_source():\n    return {'a': 1}\n"
+
+
+def test_role_fixtures_come_from_the_claimants_fixtures_module(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    suite(install, {"test_x.py": USES_CONFIG})
+    files = {
+        "tests/charter_fixtures.py": FIXTURES,
+        "tests/conftest.py": "raise RuntimeError('a conftest was loaded')\n",
+        "tests/other.py": "raise RuntimeError('another module was loaded')\n",
+    }
+    outcome = run(role(tmp_path, files=files))
+    assert outcome.code == 0, outcome.out + outcome.err
+
+
+def test_without_a_fixtures_module_a_role_fixture_is_missing(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    suite(install, {"test_x.py": USES_CONFIG})
+    outcome = run(role(tmp_path))
+    assert outcome.code == 1
+    assert "test_config: failed in setup" in outcome.err
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        FIXTURES + "\n@pytest.fixture\ndef subject():\n    return None\n",
+        FIXTURES + "\n@pytest.fixture(name='manifest')\ndef mine():\n    return None\n",
+        FIXTURES + "\nproject_root = None\n",
+        FIXTURES + "\nproject = None\n",
+    ],
+    ids=["subject", "renamed", "project_root", "project"],
+)
+def test_a_reserved_fixture_name_is_invalid(
+    install: Install, tmp_path: Path, run: Run, source: str
+) -> None:
+    suite(install, {"test_x.py": USES_CONFIG})
+    outcome = run(role(tmp_path, files={"tests/charter_fixtures.py": source}))
+    assert outcome.code == 3, outcome.err
+    assert "charter_fixtures.py: defines" in outcome.err
+    assert "reserved" in outcome.err
+    assert outcome.out == ""
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        FIXTURES + "\ndef pytest_collection_modifyitems(items):\n    items[:] = []\n",
+        FIXTURES + "\npytest_plugins = ['dropper']\n",
+        FIXTURES
+        + "\n@pytest.hookimpl(specname='pytest_collection_modifyitems')\n"
+        + "def drop(items):\n    items[:] = []\n",
+    ],
+    ids=["hook", "pytest-plugins", "renamed-hook"],
+)
+def test_a_hook_in_the_fixtures_module_is_invalid(
+    install: Install, tmp_path: Path, run: Run, source: str
+) -> None:
+    suite(install, {"test_x.py": USES_CONFIG})
+    outcome = run(role(tmp_path, files={"tests/charter_fixtures.py": source}))
+    assert outcome.code == 3, outcome.err
+    assert "only fixtures" in outcome.err
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "raise RuntimeError('broken')\n",
+        "import sys\nsys.exit(0)\n",
+        "import pytest\npytest.exit('bye', returncode=0)\n",
+        "import pytest\npytest.skip('no', allow_module_level=True)\n",
+        "raise BaseException('stop')\n",
+    ],
+    ids=["error", "sys-exit", "pytest-exit", "skip", "base-exception"],
+)
+def test_a_fixtures_module_that_fails_to_import_fails_the_run(
+    install: Install, tmp_path: Path, run: Run, source: str
+) -> None:
+    suite(install, {"test_x.py": PASSES})
+    outcome = run(role(tmp_path, files={"tests/charter_fixtures.py": source}))
+    assert outcome.code == 1, outcome.err
+    assert "error: tests/charter_fixtures.py: importing it: " in outcome.err
+    assert outcome.out == ""
+
+
+def test_an_interrupt_while_importing_the_fixtures_module_exits_130(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    suite(install, {"test_x.py": PASSES})
+    files = {"tests/charter_fixtures.py": "raise KeyboardInterrupt\n"}
+    assert run(role(tmp_path, files=files)).code == 130

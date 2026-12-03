@@ -14,7 +14,16 @@ The kit isn't a sandbox: run it only on a project and dependencies you would run
   parent package, so that package's code runs. Two distributions offering one identifier is an error, not a
   choice.
 - **The claimant's package** is located without being imported, with one exception: for a definer claiming
-  its own suite, that package is the suite's parent, so discovery imports it and its code runs.
+  its own suite, that package is the suite's parent, so discovery imports it and its code runs. The
+  `subject` fixture imports it when a suite asks.
+- **`tests/charter_fixtures.py`** is executed: it is the claimant's code. It may define fixtures only, so
+  that no hook of the claimant's can drop or rewrite a failing test; that check reads the module's names and
+  is not a sandbox.
+- **The claimant's pytest setup** isn't trusted with the verdict: its configuration, conftest files, plugins,
+  `PYTEST_ADDOPTS` and `PYTEST_PLUGINS` are ignored. The runner removes those two variables from the process
+  environment for the pytest call and restores them after it.
+- **Exits:** a `sys.exit(0)`, `pytest.exit()` or skip in code the kit imports or runs is a failure, never a
+  pass.
 
 ## Secrets
 
