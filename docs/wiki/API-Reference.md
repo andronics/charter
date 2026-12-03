@@ -2,7 +2,7 @@
 
 ## Public API
 
-The kit's interface is the command below. Three names are exported from `charter`, so that a suite can
+The kit's interface is the two commands below. Three names are exported from `charter`, so that a suite can
 annotate its fixtures; importing it loads neither pytest nor the suite. The kit is built to
 [design record 0002](https://github.com/andronics/charter/blob/main/docs/design/0002-python-kit.md).
 
@@ -53,6 +53,40 @@ is refused (exit 1).
 | 5 | Two installed distributions offer the same suite |
 | 130 | Interrupted (Ctrl-C) |
 
+## The surface snapshot
+
+```sh
+uv run python -m charter.suite.surface   # write charter-surface.json at the project root
+```
+
+Clause 2 of `charter-v1` compares the package's surface with `charter-surface.json`, which the project
+commits. The command writes it: run it from anywhere in the project after a change to the surface is meant,
+and commit the file with the change; removing or changing a name is breaking (clause 3). It takes no
+argument but `--help`. It finds the root and package as `python -m charter` does, imports the package and
+writes nothing, exiting 1, when `__all__` has a problem or the package fails to import; 2, 3 and 4 are as
+above.
+
+Each name in `__all__` maps to an entry, read from the package's source with `ast.unparse`, so the file is
+the same on every Python the kit supports:
+
+| The name is | Its entry |
+|---|---|
+| A function defined in the package | `kind` `function`, and `def`: its `def` line, decorators included, without the body |
+| A class defined in the package | `kind` `class`; `def`, its `class` line, decorators included; `attributes`, each public name assigned or annotated in its body, in order; `methods`, each public or dunder method name mapped to its `def` lines in order (a property's getter and setter, overloads) |
+| Anything else | `kind` only: `function` or `class` for one defined outside the package's source, otherwise its type's name (`int`, `module`, `TypeVar`) |
+
+```json
+{
+  "greet": {
+    "def": "def greet(config: Config, name: str) -> str",
+    "kind": "function"
+  }
+}
+```
+
+Keys are sorted, the indent is two spaces, the text is ASCII and ends with one newline. The check compares
+parsed JSON, so a file formatted another way still passes.
+
 ## Fixtures a suite may ask for
 
 | Fixture | Type | Holds |
@@ -100,12 +134,13 @@ the other clauses of [the charter](https://github.com/andronics/charter/blob/mai
 | Clause | Checked | Not seen |
 |---|---|---|
 | 1 | The file `record` names exists; each `setup` entry names a function of the module (this imports the package and the module named) | What the record says |
+| 2 | The package (imported) has `__all__`, a list or tuple of unique strings, each of which it has (a module `__getattr__` may answer); its surface, rendered as [above](#the-surface-snapshot), equals `charter-surface.json` at the root, which must exist. Each difference is a line: a name added or removed, or the member and old and new text that changed | What a function or class defined outside the package takes; a value's type parameters (`type X = ...` is a `TypeAliasType`); a nested class; inherited methods; the signature a decorator without `functools.wraps` hides (the wrapper's is rendered). That a `Protocol` appears only where a caller supplies or swaps |
 | 3 | The installed distribution's version is three integers, the first at least 1, with any PEP 440 pre, post, dev or local suffix and no epoch, or is exactly `0.0.0` (unreleased). A static `[project] version` is the same one (`1.0.0-rc.1` is `1.0.0rc1`; `1.0` is not `1.0.0`) | That a change failing a test from the previous major is released as a major |
 | 4 | No `os.environ`, `os.environb`, `os.getenv` or `os.getenvb`, imported or used, and no `from os import *`, outside the body of a `setup` function. A listed function's defaults and decorators, and the helpers it calls, are outside it | Indirect reads: `getattr(os, "environ")`, `os.path.expandvars` and `expanduser`, `os` assigned to another name, `import_module("os")`. That values arrive as typed records |
 | 5 | Outside the body of a `setup` function: no use of the builtin `print`; no `logging.basicConfig`, `logging.disable`, `dictConfig` or `fileConfig`, used or imported by name (so a re-export can't hide one); no call of a method named `addHandler`, `removeHandler`, `setLevel` or `setFormatter`, or of a list method that changes `.handlers` (`append`, `extend`, `insert`, `remove`, `pop`, `clear`, `reverse`, `sort`); no `.handlers` or `.propagate` set or deleted. Anywhere, setup functions and `TYPE_CHECKING` blocks included: no import of `opentelemetry.sdk` or `opentelemetry.exporter`, and no `Requires-Dist` (extras included) on `opentelemetry-sdk`, its extensions or an `opentelemetry-exporter-*`. The receiver's type isn't known, so those methods and attributes are found on any object, except `.handlers` and `.propagate` of `self` itself, which are a class's own unless the class names `logging.Logger` or `logging.RootLogger` as a base | A bound method called by another name, `getattr`, `disabled`, `level`, `captureWarnings`, `sys.stdout`, another library's `print`. `self.handlers` or `self.propagate` of a Logger subclass through a base of its own or a name assigned from `logging.Logger`, or of a `self` that is rebound or outside a class. Secrets in records |
 | 6 | Every module of the package is imported (not `__main__`), and one that can't be fails. Every exception class the package defines (`BaseException` subclasses included, warnings not), found in its modules, class bodies and base classes, derives from one base, which the package's `__all__` lists under its own name, bound to that class. Each class's `category`, inherited or its own, is a string among `invalid`, `not_found`, `conflict`, `unavailable` and `failed`. No class statement inside a function derives from any exception class, warnings aside. `__main__` is read, not imported: its exception classes derive from the module's base and have a category. Naming a base found only in the source may import its module, or ask a lazy `__getattr__` | A class built by `type(...)` and kept in a function or container; one whose `__module__` names another package; a class in a function or `__main__` whose base is held in a variable the suite can't follow, or can't be imported. An instance that overrides `category`, other exceptions that escape, secrets in messages |
+| 7 | Import half: a new Python process (`-I -B`, empty environment, the suite's `sys.path`) imports every module of the package but `__main__`, the module's own suites left out, a submodule its `__init__` never imports included. Its stdout must be exactly its own report and its stderr empty, so `print`, a write to either stream, a warning shown and output from an exit hook after the report all fail; it must exit 0 within 60 seconds. For each module it reports an exception on import (`SystemExit` included), a warning (any category, recorded whatever the filters), a thread started (an audit hook on `_thread`, joined or not), a change to the root logger's handlers, level, filters or `disabled` (`basicConfig` included), and a replaced `sys.stdout` or `sys.stderr`. `os._exit` or a crash before the report fails. Source half: no `__del__` spelled as a name anywhere (a def, `X.__del__ = f`, a keyword) or given to `setattr` as a literal; no import of `atexit`, `__import__`, `importlib.__import__` and `importlib.import_module` given the literal `"atexit"` (as `name=` too) included. Setup functions and `TYPE_CHECKING` blocks are not exempt | Import half: a process started, a file or socket opened, other loggers' configuration, warning filters changed, a thread started without `_thread`. Source half: `weakref.finalize`, signal handlers, `__del__` given as a string any other way |
 | 8 | Every import, at any depth, and `import_module` or `__import__` given an absolute literal (and, for `__import__`, no level or a literal 0): the standard library, the module itself or a declared dependency (`Requires-Dist`, extras included; see below). Never `charter`, an installed suite's package, or the module's own suite. `TYPE_CHECKING` blocks are exempt. Each declared requirement without a marker is installed. No declared dependency's `Requires-Dist`, followed at any depth, reaches the module; an edge whose marker can't hold without an extra is followed only when the requirement before it requests that extra (`middle[plugins]`) | A relative or computed name given by call. A cycle through a distribution that isn't installed. That the record names each dependency |
-| 7, source only | No `__del__` spelled as a name anywhere (a def, `X.__del__ = f`, a keyword) or given to `setattr` as a literal; no import of `atexit`, `__import__`, `importlib.__import__` and `importlib.import_module` given the literal `"atexit"` (as `name=` too) included. Setup functions and `TYPE_CHECKING` blocks are not exempt | `weakref.finalize`, signal handlers, `__del__` given as a string any other way. What importing does isn't checked yet |
 
 Every `.py` file of the package is read, `__main__.py` included, except the suites the module publishes
 itself. A failure lists each place as `path:line: clause N: <why>`. A `setup` entry that doesn't resolve

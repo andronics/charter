@@ -21,6 +21,7 @@ INIT = f"src/{PACKAGE}/__init__.py"
 CONFIG = f"src/{PACKAGE}/config.py"
 ERRORS = f"src/{PACKAGE}/errors.py"
 SUITE = f"src/{PACKAGE}/suite/__init__.py"
+SNAPSHOT = "charter-surface.json"
 
 FILES: Mapping[str, str] = {
     PYPROJECT: f"""\
@@ -44,14 +45,41 @@ setup = ["{PACKAGE}.config:resolve"]
 One reason to change: how a greeting is configured. It owns that and nothing else.
 Setup functions: `resolve`. Third-party dependencies: demo-dep, which joins the words.
 """,
-    # The format is the clause 2 check's to decide; nothing reads this yet.
-    "charter-surface.json": """\
+    # Byte for byte what `python -m charter.suite.surface` writes for this claimant.
+    SNAPSHOT: """\
 {
-  "Config": "class(greeting: str)",
-  "DemoError": "class(*args: object)",
-  "InvalidError": "class(*args: object)",
-  "greet": "(config: Config, name: str) -> str",
-  "resolve": "(environ: Mapping[str, str] | None = None) -> Config"
+  "Config": {
+    "attributes": [
+      "greeting: str"
+    ],
+    "def": "@dataclass(frozen=True) class Config",
+    "kind": "class",
+    "methods": {}
+  },
+  "DemoError": {
+    "attributes": [
+      "category: ClassVar[str] = 'failed'"
+    ],
+    "def": "class DemoError(Exception)",
+    "kind": "class",
+    "methods": {}
+  },
+  "InvalidError": {
+    "attributes": [
+      "category: ClassVar[str] = 'invalid'"
+    ],
+    "def": "class InvalidError(DemoError)",
+    "kind": "class",
+    "methods": {}
+  },
+  "greet": {
+    "def": "def greet(config: Config, name: str) -> str",
+    "kind": "function"
+  },
+  "resolve": {
+    "def": "def resolve(environ: Mapping[str, str] | None=None) -> Config",
+    "kind": "function"
+  }
 }
 """,
     INIT: f'''\

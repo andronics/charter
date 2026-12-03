@@ -230,6 +230,37 @@ NAME` if it stays).
 ### "...: clause 3: the installed distribution has no version: ..."
 
 Its metadata is broken. Reinstall it with `uv sync --reinstall-package NAME`.
+### "...: clause 2: no `__all__`: list the public names"
+
+Every module declares its surface in `__all__` in its package's `__init__.py`, as a list or tuple of the
+names it exports.
+
+### "...: clause 2: `__all__` lists '...', which PACKAGE lacks" (or "... more than once", "holds a ...", "is a ...")
+
+`__all__` names something the package doesn't have, or lists a name twice, or holds something other than a
+str, or isn't a list or tuple. A submodule listed there must be imported by the `__init__.py`. "looking it up
+raised" or "reading `__all__` raised" means a module `__getattr__` raised: the error follows.
+
+### "...charter-surface.json:1: clause 2: no snapshot of the surface: ..."
+
+Run `uv run python -m charter.suite.surface` in the project and commit `charter-surface.json`.
+
+### "...charter-surface.json:1: clause 2: `NAME` is exported but not in the snapshot" (or "... in the snapshot but not exported", "`NAME.def`: the snapshot has ..., the source ...")
+
+The surface changed since the snapshot was written. If the change is meant, run `uv run python -m
+charter.suite.surface` and commit the file with it; a name removed or changed is breaking (clause 3), a name
+added isn't. If it isn't meant, undo it. "the snapshot is not JSON" or "a JSON list" means the file was
+edited by hand: write it again.
+
+### "...: clause 2: `NAME`: reading what it is raised ..."
+
+Something exported raised when the suite asked what it is: its `__wrapped__`, `__class__` or metaclass. The
+error follows.
+
+### "surface: ... not written" (from `python -m charter.suite.surface`)
+
+The lines above it are clause 2's problems with `__all__`; fix them and run it again. "subject: importing
+...: ..." means the package raised or exited on import.
 
 ### "...: clause 4: `os....` outside a setup function; ..."
 
@@ -328,6 +359,28 @@ importing it, or use what you need under `if TYPE_CHECKING:`.
 ### "...: clause 8: imports `...`, its own suite: only the suite may"
 
 The module imports its own suite. Move what both need into the module and have the suite import it.
+
+### "...: clause 7: importing MODULE raised ..." (or "warned ...", "started a thread ...", "changed the root logger: ...", "replaced sys.stdout or sys.stderr")
+
+Importing that module did work: every module but `__main__` is imported, including one nothing imports. Move
+the work into a function the application calls, a listed setup function for configuration. A module that
+raises without its environment reads it at import: clause 7's process has none. A warning is reported
+whatever its category, so a `DeprecationWarning` from a dependency's import counts too.
+
+### "...: clause 7: importing wrote to stdout: ..." or "importing wrote to stderr: ..."
+
+Something printed or logged during import, or in an exit hook it left (`weakref.finalize`, `atexit`): the
+text is quoted. Python's last-resort handler writes a warning-level log record to stderr when the root
+logger has no handler, so a module logging at import is found here.
+
+### "...: clause 7: importing every module ended before its report, exit code N: ..." (or "the import exited N", "did not end within 60 s")
+
+A module called `os._exit` or crashed on import, an exit hook changed the exit code, or a thread that isn't a
+daemon was still running at exit. Nothing may start on import.
+
+### "...: clause 7: no new Python process to import in: ..."
+
+`sys.executable` couldn't be started. Run the suite with a Python that can start itself.
 
 ### "...: clause 7: `__del__`: ..."
 

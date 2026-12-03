@@ -20,7 +20,8 @@ EXPORTS = '__all__ = ["Config", "DemoError", "InvalidError", "greet", "resolve"]
 
 
 def clean(patch: dict[str, str | None]) -> None:
-    passes(patch, 6)
+    # A category or export changed is a surface changed too: clause 2's own tests cover that.
+    passes(patch, 6, resnapshot=True)
 
 
 def exports(replacement: str) -> dict[str, str | None]:
@@ -42,20 +43,20 @@ def test_a_second_base_exception_is_found() -> None:
 
 def test_a_base_that_is_not_exported_is_found() -> None:
     patch = exports('__all__ = ["Config", "InvalidError", "greet", "resolve"]')
-    violates(6, patch, "isn't exported")
+    violates(6, patch, "isn't exported", also=(2,))
 
 
 def test_a_package_with_no_export_list_exports_no_base() -> None:
-    violates(6, exports(""), "isn't exported")
+    violates(6, exports(""), "isn't exported", also=(2,))
 
 
 def test_a_base_exported_only_under_an_alias_is_found() -> None:
     alias = '__all__ = ["Config", "Error", "greet", "resolve"]\nError = DemoError'
-    violates(6, exports(alias), "isn't exported")
+    violates(6, exports(alias), "isn't exported", also=(2,))
 
 
 def test_another_object_under_the_bases_name_does_not_export_it() -> None:
-    violates(6, {INIT: FILES[INIT] + "\nDemoError = ValueError\n"}, "isn't exported")
+    violates(6, {INIT: FILES[INIT] + "\nDemoError = ValueError\n"}, "isn't exported", also=(2,))
 
 
 def test_a_base_exported_lazily_passes() -> None:
@@ -85,7 +86,7 @@ def test_a_base_exported_lazily_passes() -> None:
     ids=["missing", "misspelt", "annotation-only", "unknown", "list", "none", "property"],
 )
 def test_a_base_without_one_of_the_five_categories_is_found(line: str, fragment: str) -> None:
-    violates(6, category(line), fragment)
+    violates(6, category(line), fragment, also=(2,))
 
 
 @pytest.mark.parametrize("value", ["invalid", "not_found", "conflict", "unavailable", "failed"])
@@ -307,7 +308,7 @@ def test_the_claimants_code_is_not_run_to_read_its_classes() -> None:
     ids=["no-all", "hostile-all", "hostile-getattr"],
 )
 def test_a_hostile_export_list_is_a_finding_not_an_escape(source: str) -> None:
-    violates(6, {INIT: FILES[INIT] + "\n\n" + source}, "isn't exported")
+    violates(6, {INIT: FILES[INIT] + "\n\n" + source}, "isn't exported", also=(2,))
 
 
 def test_a_module_that_replaces_itself_with_a_hostile_object_is_found() -> None:
