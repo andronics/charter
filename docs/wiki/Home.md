@@ -1,4 +1,4 @@
-# module-contract
+# charter
 
 The rules every shared module meets, and the tests that prove a module conforms
 

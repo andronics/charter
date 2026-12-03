@@ -2,8 +2,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: Documentation
-    url: https://github.com/andronics/module-contract/wiki
+    url: https://github.com/andronics/charter/wiki
     about: Configuration, deployment, troubleshooting and FAQ.
   - name: Security vulnerability
-    url: https://github.com/andronics/module-contract/security/advisories/new
+    url: https://github.com/andronics/charter/security/advisories/new
     about: Report privately, never in a public issue.

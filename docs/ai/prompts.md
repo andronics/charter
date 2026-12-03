@@ -125,7 +125,7 @@ For ChatGPT, Claude.ai or another chat with no access to the repository, paste t
 AGENTS.md and the files you're asking about:
 
 ```text
-You're helping on module-contract: The rules every shared module meets, and the tests that prove a module conforms
+You're helping on charter: The rules every shared module meets, and the tests that prove a module conforms
 It's Python >= 3.13 with uv, ruff, mypy --strict and pytest.
 I'll paste AGENTS.md (our rules for AI assistants) and the relevant files.
 Follow AGENTS.md exactly. Give complete files or unified diffs, not fragments.

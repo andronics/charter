@@ -10,3 +10,4 @@ change to the decision itself is a new record that supersedes it.
 
 | # | Title | Status | Decision in one line |
 |---|---|---|---|
+| [0001](0001-module-charter.md) | The module charter, v1 | Approved | Layer 2's founding document: what a module is (one reason to change, reusable without taking what you don't need); membership by a manifest, a scope record and passing the charter's suite; ten obligations, each with what it prevents and the principle it serves; what is left to Layer 1 and to the constitution; and how the charter may change. The spec and the Python kit start as one project |

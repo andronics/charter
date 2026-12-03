@@ -20,4 +20,4 @@
 
 ## Reporting a vulnerability
 
-Report privately through [GitHub security advisories](https://github.com/andronics/module-contract/security/advisories/new), never in a public issue.
+Report privately through [GitHub security advisories](https://github.com/andronics/charter/security/advisories/new), never in a public issue.

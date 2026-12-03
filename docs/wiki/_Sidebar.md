@@ -1,6 +1,6 @@
-## module-contract
+## charter
 
-[GitHub](https://github.com/andronics/module-contract) • [Releases](https://github.com/andronics/module-contract/releases)
+[GitHub](https://github.com/andronics/charter) • [Releases](https://github.com/andronics/charter/releases)
 
 ---
 
