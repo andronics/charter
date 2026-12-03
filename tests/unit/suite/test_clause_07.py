@@ -60,6 +60,9 @@ def test_a_finalizer_is_found(source: str) -> None:
         "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    import atexit\n",
         "hooks = __import__('atexit')\n",
         "import importlib\n\nhooks = importlib.import_module('atexit')\n",
+        "import importlib\n\nhooks = importlib.import_module(name='atexit')\n",
+        "hooks = __import__(name='atexit')\n",
+        "import importlib\n\nhooks = importlib.__import__('atexit')\n",
     ],
     ids=[
         "import",
@@ -71,6 +74,9 @@ def test_a_finalizer_is_found(source: str) -> None:
         "type-checking",
         "dunder-import",
         "import-module",
+        "import-module-keyword",
+        "dunder-import-keyword",
+        "importlib-dunder-import",
     ],
 )
 def test_an_import_of_atexit_is_found(source: str) -> None:

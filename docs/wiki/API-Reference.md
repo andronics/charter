@@ -100,7 +100,7 @@ the other clauses of [the charter](https://github.com/andronics/charter/blob/mai
 | Clause | Checked | Not seen |
 |---|---|---|
 | 1 | The file `record` names exists; each `setup` entry names a function of the module (this imports the package and the module named) | What the record says |
-| 7, source only | No `__del__` spelled as a name anywhere (a def, `X.__del__ = f`, a keyword) or given to `setattr` as a literal; no import of `atexit`, `__import__("atexit")` and `importlib.import_module("atexit")` included. Setup functions and `TYPE_CHECKING` blocks are not exempt | `weakref.finalize`, signal handlers, `__del__` given as a string any other way. What importing does isn't checked yet |
+| 7, source only | No `__del__` spelled as a name anywhere (a def, `X.__del__ = f`, a keyword) or given to `setattr` as a literal; no import of `atexit`, `__import__`, `importlib.__import__` and `importlib.import_module` given the literal `"atexit"` (as `name=` too) included. Setup functions and `TYPE_CHECKING` blocks are not exempt | `weakref.finalize`, signal handlers, `__del__` given as a string any other way. What importing does isn't checked yet |
 
 Every `.py` file of the package is read, `__main__.py` included, except the suites the module publishes
 itself. A failure lists each place as `path:line: clause N: <why>`.
