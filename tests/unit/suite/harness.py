@@ -68,7 +68,7 @@ def _clause_05(root: Path, manifest: Manifest, project: Project) -> list[Finding
 
 def _clause_06(root: Path, manifest: Manifest, project: Project) -> list[Finding]:
     sources = project_sources(project)
-    return clause_06.check_errors(project.package, project.suite_packages, sources)
+    return clause_06.check_errors(root, project, sources)
 
 
 def _clause_07(root: Path, manifest: Manifest, project: Project) -> list[Finding]:

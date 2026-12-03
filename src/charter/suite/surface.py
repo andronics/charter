@@ -30,19 +30,20 @@ from charter._cli import (
     USAGE,
     _Parser,
     _report,
-    _same_directory,
     _say,
     _UsageError,
+    drop_inserted,
+    leave,
 )
 from charter._discovery import find_project
-from charter._errors import CharterError
+from charter._errors import CharterError, describe
 from charter._manifest import find_root
+from charter._probe import probe
 from charter.suite._source import (
     Finding,
     FunctionNode,
     SourceError,
     SourceFile,
-    describe,
     locate_class,
     locate_function,
     project_sources,
@@ -452,12 +453,16 @@ def _write(cwd: Path) -> int:
     root = find_root(cwd)
     saved = list(sys.path)
     # As the runner does, so the package found is the one the suite will check.
-    sys.path[:] = [entry for entry in sys.path if not _same_directory(entry, cwd)]
+    drop_inserted(sys.path, cwd)
     if str(root) not in sys.path:
         sys.path.append(str(root))
     try:
         project = find_project(root)
         sources = project_sources(project)
+        # As the subject fixture does: only once a new process imported every module.
+        refusal = probe(root, project).refusal()
+        if refusal is not None:
+            raise CharterError(f"subject: {project.package} isn't imported: {refusal}")
         try:
             subject = importlib.import_module(project.package)
         except KeyboardInterrupt:
@@ -480,4 +485,4 @@ def _write(cwd: Path) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    leave(main)

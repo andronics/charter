@@ -14,7 +14,7 @@ from importlib.metadata import (
 from importlib.util import find_spec
 from pathlib import Path
 
-from charter._errors import CharterError, ConflictError, InvalidError, NotFoundError
+from charter._errors import CharterError, ConflictError, InvalidError, NotFoundError, describe
 from charter._manifest import read_pyproject
 
 GROUP = "charter.suites"
@@ -62,14 +62,14 @@ def _suite_directory(contract: str, offer: EntryPoint) -> Path:
         # The suite or a parent being absent differs from a parent importing something absent.
         if error.name and f"{name}.".startswith(f"{error.name}."):
             raise NotFoundError(f"suite {contract}: no package {name!r}") from error
-        raise CharterError(f"suite {contract}: importing the parent of {name}: {error}") from error
+        why = f"suite {contract}: importing the parent of {name}: {describe(error)}"
+        raise CharterError(why) from error
     except KeyboardInterrupt:
         raise
     except BaseException as error:
         # SystemExit(0) would look like a pass, and a pytest skip is a BaseException too.
-        raise CharterError(
-            f"suite {contract}: importing the parent of {name}: {type(error).__name__}: {error}"
-        ) from error
+        why = f"suite {contract}: importing the parent of {name}: {describe(error)}"
+        raise CharterError(why) from error
     if spec is None:
         raise NotFoundError(f"suite {contract}: no package {name!r}")
     locations = list(spec.submodule_search_locations or ())

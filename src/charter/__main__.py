@@ -1,3 +1,3 @@
-from charter._cli import main
+from charter._cli import leave, main
 
-raise SystemExit(main())
+leave(main)

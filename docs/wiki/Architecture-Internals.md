@@ -27,15 +27,17 @@ flowchart LR
 | Module | Responsibility |
 |---|---|
 | `charter/__init__.py` | The public names and the version; imports neither pytest nor the suite |
-| `charter/_errors.py` | `CharterError` and its subclasses, each with a category |
+| `charter/_errors.py` | `CharterError` and its subclasses, each with a category; `describe`, which names an error by its type alone when its message raises |
 | `charter/_schema.py` | A stdlib interpreter of the JSON Schema keywords the manifest schema uses |
 | `charter/manifest-v1.schema.json` | The shipped copy of `schema/manifest-v1.schema.json`; a test keeps the two byte-identical |
 | `charter/_manifest.py` | Finds the root, reads and validates `[tool.charter]`, contains `record` |
 | `charter/_discovery.py` | Suites by entry point, the claimant's package and its own suites |
 | `charter/_plugin.py` | The four fixtures every suite may ask for, at module level; the runner's results reach them through `config.stash` |
+| `charter/_probe.py` | The import gate: `probe` runs `_import_probe.py` once per run (cached by root, package and `sys.path`) on every module of the package, and `Probe.refusal` says why nothing may be imported in-process |
+| `charter/_import_probe.py` | A script, never imported but for `MARKER` and `not_for_this_platform`: reads its payload from stdin, puts the parent's `sys.path` in place, adds an audit hook for thread starts, points `sys.pycache_prefix` at an empty directory, imports each module in turn and writes one report line with a token the parent chose |
 | `charter/_tally.py` | A pytest plugin that counts every report and gives the verdict |
 | `charter/_cli.py` | `main()`: the flags, the run, the isolated pytest call and the exit code |
-| `charter/__main__.py` | One line: `raise SystemExit(main())` |
+| `charter/__main__.py` | `leave(main)`: flush, then `os._exit` with `main`'s code, or 1 if anything escaped it |
 | `charter/pytest.ini` | The only pytest configuration a run reads: `xfail_strict`, and a summary of every non-pass |
 | `charter/suite/` | `charter-v1`'s suite: one test module per clause, each asserting that a pure function's list of findings is empty |
 | `charter/suite/test_clause_01_record.py` | Clause 1: the scope record exists, each `setup` entry resolves |
@@ -45,13 +47,12 @@ flowchart LR
 | `charter/suite/test_clause_04_configuration.py` | Clause 4: environment reads outside setup functions |
 | `charter/suite/test_clause_05_observability.py` | Clause 5: output configuration and other loggers outside setup functions; OpenTelemetry SDK and exporter imports and requirements |
 | `charter/suite/test_clause_06_errors.py` | Clause 6: imports every module the source model lists, reads its exception classes through `type` so that none of the claimant's code runs, and scans functions for class statements |
-| `charter/suite/test_clause_07_lifecycle.py` | Clause 7: the import half (`check_import`, which runs `_import_probe.py` in a new process and reads its report), and the source half, `__del__` and `atexit` |
-| `charter/suite/_import_probe.py` | A script, never imported but for its `MARKER`: reads its payload from stdin, puts the parent's `sys.path` in place, adds an audit hook for thread starts, imports each module in turn and writes one report line with a token the parent chose |
+| `charter/suite/test_clause_07_lifecycle.py` | Clause 7: the import half (`check_import`, which reads the run's probe), and the source half, `__del__` and `atexit` |
 | `charter/suite/test_clause_08_dependencies.py` | Clause 8: the import walk, `dependencies` mapping each import name to the installed distributions that provide it (`top_levels` reads a distribution's files and editable `.pth`), run-time requirements on a kit or suite, uninstalled requirements and cycles; `check_dependencies` is what both the shipped test and the unit harness run |
 | `charter/suite/_metadata.py` | A distribution's `Requires-Dist`, read without `packaging`: name, requested extras, and a three-valued reading of the marker's `extra` (gated, or active for given extras) |
 | `charter/suite/_source.py` | The source model charter-v1's checks share: findings, the package's files, import aliases, `TYPE_CHECKING` blocks, setup functions |
 
-The suite reads the claimant's source, and imports it in four places only: the modules its manifest's `setup` entries name (clause 1), the package itself for its `__all__` (clause 2), every module for its exception classes (clause 6), and every module again in a separate process (clause 7). Each turns anything the claimant's code raises but `KeyboardInterrupt` into a finding; clause 2 also reads `__all__` and its items by exact type, so a subclass's methods never run. The snapshot is rendered from the source with `ast.unparse`, not `inspect.signature`, whose output changes between Python versions: a function is found by its code object's file and first line, a class by its module and `__firstlineno__`. Files are listed by walking the package with `os.scandir`, following directory symlinks and visiting each real directory once, not with `pkgutil`, so a directory without `__init__.py` and `__main__.py` are checked too, and the claimant's own suite subpackages are left out. Names resolve per scope through the file's imports (`import os as o` makes `o.environ` read as `os.environ`). A setup function is exempt only in its body: its decorators and default arguments run at import, so they're checked like any other code.
+The suite reads the claimant's source, and imports it in four places only: the modules its manifest's `setup` entries name (clause 1), the package itself for its `__all__` (clause 2), every module for its exception classes (clause 6), and every module again in a separate process (clause 7). That process runs first: nothing is imported in the runner's own process (by the `subject` fixture, clause 6 or the surface command) unless it imported every module and reported, so an `os._exit` or an import that never ends can't end or hang the run. A module whose import raises `ModuleNotFoundError` naming a standard library module this platform lacks is for another platform: clauses 6 and 7 leave it out. Each turns anything the claimant's code raises but `KeyboardInterrupt` into a finding; clause 2 also reads `__all__` and its items by exact type, so a subclass's methods never run. The snapshot is rendered from the source with `ast.unparse`, not `inspect.signature`, whose output changes between Python versions: a function is found by its code object's file and first line, a class by its module and `__firstlineno__`. Files are listed by walking the package with `os.scandir`, following directory symlinks and visiting each real directory once, not with `pkgutil`, so a directory without `__init__.py` and `__main__.py` are checked too, and the claimant's own suite subpackages are left out. Names resolve per scope through the file's imports (`import os as o` makes `o.environ` read as `os.environ`). A setup function is exempt only in its body: its decorators and default arguments run at import, so they're checked like any other code.
 
 ## Data flow
 
@@ -68,7 +69,8 @@ The suite reads the claimant's source, and imports it in four places only: the m
    suite asks.
 5. **Fixtures:** `tests/charter_fixtures.py`, if present, is imported from its path under a private module
    name. Before any claimant or definer code is imported (step 3 on), the working directory, which
-   `python -m` puts first, is taken off `sys.path` and the root appended; both are restored after. It is
+   `python -m` puts first, is taken off `sys.path` (that first entry only: a later equal one, as an editable
+   install of a `src/` layout adds, stays) and the root appended; both are restored after. It is
    refused if it defines a hook (`pytest_*` or
    `@pytest.hookimpl`), an autouse fixture or one of the four reserved names; a fixture pytest's own plugins
    provide is refused at session start, the first point those plugins are all known.
@@ -80,7 +82,8 @@ The suite reads the claimant's source, and imports it in four places only: the m
    `--disable-plugin-autoload` and `-p no:cacheprovider`, with `PYTEST_ADDOPTS` and `PYTEST_PLUGINS` removed
    from the environment for the call and restored after it. `main` alone reads `os.environ` and the working
    directory, and passes them down: it is charter's one setup function. `pytest.ini` empties `norecursedirs`, so no
-   subdirectory of a suite is skipped. The plugins are `charter._plugin`, the tally and the fixtures module.
+   subdirectory of a suite is skipped. The plugins are `charter._plugin`, the tally and a new module holding only
+   the fixtures module's vetted fixtures.
    Python running with `-O` is refused before any of this: it strips every `assert`.
 7. **Verdict:** the tally records each collected test, by its file's place and node id (two suites outside
    the root can share a node id), against the suite whose directory holds it, the file's own symlink not
@@ -95,7 +98,9 @@ command sets 130 itself, and only when pytest reported an exception of exactly `
 reached `main()`: pytest exits 2 for Ctrl-C and for collection errors alike, and calls the same hook for
 `pytest.exit()`. Wherever the kit imports code of a claimant's or a definer's (a suite's parent, the fixtures
 module, the subject), any `BaseException` but `KeyboardInterrupt` becomes a failure, so a `sys.exit(0)` or a
-`pytest.skip` on import can't end or skip the run. Anything else escaping `main()` is exit 1.
+`pytest.skip` on import can't end or skip the run; `describe` names it, by its type alone when its message
+raises. Anything else escaping `main()` is exit 1, and `__main__` ends the process with `os._exit` after
+flushing, so a thread the claimant's import left running can't hold it after the verdict.
 
 The schema interpreter reads the schema itself, so the manifest has one definition. It raises on any keyword,
 type or dialect it doesn't implement, even one no manifest would reach. A `pattern` means what it means in

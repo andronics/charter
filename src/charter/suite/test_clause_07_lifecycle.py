@@ -4,31 +4,23 @@ Source half: setup functions are not exempt. Read, never run, so these are not s
 `weakref.finalize`, a signal handler, and a name given as a string anywhere but `setattr`'s literal.
 
 Import half: every module but `__main__` is imported, in order, by a new Python process with an
-empty environment and the suite's `sys.path`. It must write exactly its own report to stdout and
-nothing to stderr, exit 0, and report no exception, warning, thread started (an audit hook sees it,
-joined or not), change to the root logger's handlers, level, filters or `disabled`, or replaced
-`sys.stdout` or `sys.stderr`. Not seen: a process started, a file or socket opened, a thread started
+empty environment, the suite's `sys.path` and an empty bytecode cache (`charter._probe`, the probe
+that gates every import in the runner's process). It must write exactly its own report to stdout and
+nothing to stderr, exit 0, and report no exception, warning from the package's own files, thread
+started (an audit hook sees it, joined or not), change to the root logger's handlers, level, filters
+or `disabled`, or replaced `sys.stdout` or `sys.stderr`. A module that imports a standard library
+module this platform lacks (`ModuleNotFoundError` naming one, such as `msvcrt`) is for another
+platform, and passes. Not seen: a process started, a file or socket opened, a thread started
 from C without `_thread`, other loggers' configuration, warning filters changed.
 """
 
 import ast
-import json
-import os
-import secrets
-import subprocess
-import sys
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from charter._discovery import Project
-from charter.suite._import_probe import MARKER
+from charter._probe import excerpt, probe
 from charter.suite._source import Finding, SourceFile, project_sources
-
-_PROBE = Path(__file__).with_name("_import_probe.py")
-# Long enough for a slow CI runner to import a large package; a thread that never ends at exit
-# hits it.
-TIMEOUT = 60.0
-_EXCERPT = 200
 
 _FINALIZER = "__del__"
 _SETATTR = frozenset({"setattr", "builtins.setattr"})
@@ -77,75 +69,32 @@ def check_import(root: Path, project: Project, sources: Sequence[SourceFile]) ->
     """Import every module but `__main__` in a new, clean process, and report what it did."""
     paths = {source.module: source.path for source in sources}
     init = paths.get(project.package, sources[0].path)
-    modules = [name for name in paths if name.split(".")[-1] != "__main__"]
-    # A token the module can't guess, so its own output is never taken for the report.
-    marker = f"{MARKER}{secrets.token_hex(8)}: "
-    path = [os.path.abspath(entry) for entry in sys.path]
-    # On stdin, read whole before any module is imported: argv is the module's to read.
-    payload = json.dumps({"path": path, "modules": modules, "marker": marker}).encode()
+    done = probe(root, project)
     findings: list[Finding] = []
-    try:
-        done = subprocess.run(  # noqa: S603 - this Python, the kit's own script
-            [sys.executable, "-I", "-B", str(_PROBE)],
-            input=payload,
-            env={},
-            cwd=root,
-            capture_output=True,
-            timeout=TIMEOUT,
-            check=False,
-        )
-        stdout, stderr, code = done.stdout, done.stderr, done.returncode
-    except subprocess.TimeoutExpired as expired:
+    if done.failure is not None:
+        return [Finding(init, 1, 7, f"no new Python process to import in: {done.failure}")]
+    if done.code is None:
         # The report was written before exit waited on the thread: it names the module.
-        why = f"importing every module did not end within {TIMEOUT:g} s: a thread left running?"
+        why = f"importing every module did not end within {done.timeout:g} s"
+        why += ": a thread left running?"
         findings.append(Finding(init, 1, 7, why))
-        stdout, stderr, code = expired.stdout or b"", expired.stderr or b"", None
-    except OSError as error:
-        return [Finding(init, 1, 7, f"no new Python process to import in: {error}")]
-    out = stdout.decode("utf-8", "replace")
-    err = stderr.decode("utf-8", "replace")
-    # Anywhere, not at a line's start: a module's output without a newline would come first.
-    start = out.find(marker)
-    if start < 0:
-        if code is not None:
-            why = f"importing every module ended before its report, exit code {code}"
+    if done.report is None:
+        if done.code is not None:
+            why = f"importing every module ended before its report, exit code {done.code}"
             findings.append(Finding(init, 1, 7, f"{why}: sys.exit, os._exit or a crash on import"))
     else:
-        end = out.find("\n", start)
-        end = len(out) if end < 0 else end + 1
-        report = out[start + len(marker) : end]
-        out = out[:start] + out[end:]
-        problems = _problems(report)
-        if problems is None:
-            why = f"the import's report can't be read: {_excerpt([report])}"
+        if done.problems is None:
+            why = f"the import's report can't be read: {excerpt(done.report)}"
             findings.append(Finding(init, 1, 7, why))
-        for module, problem in problems or []:
+        for module, problem in done.problems or []:
             findings.append(Finding(paths.get(module, init), 1, 7, f"importing {module} {problem}"))
-        if code:
-            findings.append(Finding(init, 1, 7, f"the import exited {code}"))
-    if out:
-        findings.append(Finding(init, 1, 7, f"importing wrote to stdout: {_excerpt([out])}"))
-    if err:
-        findings.append(Finding(init, 1, 7, f"importing wrote to stderr: {_excerpt([err])}"))
+        if done.code:
+            findings.append(Finding(init, 1, 7, f"the import exited {done.code}"))
+    if done.out:
+        findings.append(Finding(init, 1, 7, f"importing wrote to stdout: {excerpt(done.out)}"))
+    if done.err:
+        findings.append(Finding(init, 1, 7, f"importing wrote to stderr: {excerpt(done.err)}"))
     return findings
-
-
-def _problems(report: str) -> list[tuple[str, str]] | None:
-    """The report's `[module, problem]` pairs, or None if it isn't one."""
-    try:
-        problems = json.loads(report)
-    except (ValueError, RecursionError):
-        return None
-    if not isinstance(problems, list) or not all(
-        isinstance(p, list) and len(p) == 2 and all(isinstance(s, str) for s in p) for p in problems
-    ):
-        return None
-    return [(module, problem) for module, problem in problems]
-
-
-def _excerpt(parts: list[str]) -> str:
-    text = "".join(parts)
-    return repr(text[:_EXCERPT]) + (" ..." if len(text) > _EXCERPT else "")
 
 
 def test_importing_every_module_does_nothing(project_root: Path, project: Project) -> None:

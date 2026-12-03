@@ -4,7 +4,9 @@ Every module of the package is imported, except `__main__` and the suites the mo
 itself, and its classes are collected through class bodies and base classes. Exception classes
 (`BaseException` included, warnings not) must derive from one base, listed in the package's
 `__all__` under its own name, and each one's `category`, read from the class, must be one of five
-strings. A module that can't be imported fails.
+strings. A module that can't be imported fails, but one that imports a standard library module this
+platform lacks (`msvcrt` on Linux) is for another platform and is left out. Nothing is imported
+unless the import probe (`charter._probe`) imported every module and reported.
 
 What no import would find is read from the source. A `__main__`'s exception classes must derive
 from the module's base and have a category. A class statement inside a function whose base is any
@@ -24,16 +26,14 @@ import importlib
 import sys
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import ModuleType
 
 from charter._discovery import Project
-from charter.suite._source import (
-    Finding,
-    SourceFile,
-    describe,
-    project_sources,
-    type_name,
-)
+from charter._errors import describe
+from charter._import_probe import not_for_this_platform
+from charter._probe import probe
+from charter.suite._source import Finding, SourceFile, project_sources, type_name
 
 CATEGORIES = ("invalid", "not_found", "conflict", "unavailable", "failed")
 
@@ -145,8 +145,15 @@ def _namespace(module: object) -> dict[str, object]:
     return dict(object.__getattribute__(module, "__dict__"))
 
 
-def _import_all(sources: Sequence[SourceFile]) -> tuple[dict[str, _Module], list[Finding]]:
+def _import_all(
+    root: Path, project: Project, sources: Sequence[SourceFile]
+) -> tuple[dict[str, _Module], list[Finding]]:
     """Each module by name, and a finding for each that can't be imported or read."""
+    refusal = probe(root, project).refusal()
+    if refusal is not None:
+        # Imported here, it could end or hang the run: the new process did, or might have.
+        init = next((s.path for s in sources if s.module == project.package), sources[0].path)
+        return {}, [Finding(init, 1, 6, f"no module is imported to check its errors: {refusal}")]
     modules: dict[str, _Module] = {}
     findings = []
     # By the source model, not pkgutil, which misses a directory without __init__.py.
@@ -161,6 +168,8 @@ def _import_all(sources: Sequence[SourceFile]) -> tuple[dict[str, _Module], list
         except KeyboardInterrupt:
             raise
         except BaseException as error:  # sys.exit, a skip or pytest.exit would hide the module
+            if failed == "cannot be imported" and not_for_this_platform(error):
+                continue  # written for another platform: there is nothing here to check
             message = f"{failed}, so its errors aren't checked: {describe(error)}"
             findings.append(Finding(source.path, 1, 6, message))
     return modules, findings
@@ -488,12 +497,10 @@ def _check_functions(
     return findings
 
 
-def check_errors(
-    package: str, own_suites: Iterable[str], sources: Sequence[SourceFile]
-) -> list[Finding]:
+def check_errors(root: Path, project: Project, sources: Sequence[SourceFile]) -> list[Finding]:
     """Modules that can't be imported, then every exception class that breaks the clause."""
-    skip = tuple(own_suites)
-    modules, findings = _import_all(sources)
+    package, skip = project.package, project.suite_packages
+    modules, findings = _import_all(root, project, sources)
     errors = _defined_errors(package, skip, modules)
     mains: dict[str, _Main] = {}
     for source in sources:
@@ -510,7 +517,7 @@ def check_errors(
 
 # `subject` first: a package that fails to import is reported as that, not module by module.
 def test_errors_derive_from_one_exported_base_and_each_has_a_category(
-    project: Project, subject: ModuleType
+    project_root: Path, project: Project, subject: ModuleType
 ) -> None:
-    findings = check_errors(project.package, project.suite_packages, project_sources(project))
+    findings = check_errors(project_root, project, project_sources(project))
     assert not findings, "\n".join(map(str, findings))

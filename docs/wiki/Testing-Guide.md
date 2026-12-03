@@ -51,7 +51,12 @@ No test builds, installs or downloads anything:
   check to report the fragment and every other to stay clean. `passes(patch)` requires no finding at all, for
   what only looks like a violation and for known gaps, whose test names say what is missed.
 - **Checks that import every module** are listed in the harness's `IMPORTING`: they run only for their own
-  cases (`passes(patch, 6)`), since other clauses' patches hold code that must not run.
+  cases (`passes(patch, 6)`), since other clauses' patches hold code that must not run. They import
+  in-process only after the import probe reported, so a patch that calls `os._exit` fails a check instead of
+  ending the test run; a test of a hang lowers `charter._probe.TIMEOUT`. The probe is cached per root, so
+  build each claimant in a new directory, as `findings` does.
+- **The standard library:** `tests/unit/suite/stdlib-3.13.txt` holds 3.13's `sys.stdlib_module_names`.
+  On a new Python, a test fails until clause 8's `OTHER_PYTHONS` holds every name it adds or drops.
   `also=(N,)` lets clause N report too, where two clauses see one thing (clause 5 reads a `print` that
   clause 7 sees on import). Clause 7's import half runs only with `imported=True`: most patches are
   snippets for a source check, never meant to run.

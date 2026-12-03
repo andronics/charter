@@ -3,9 +3,10 @@
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import NoReturn, cast
 
 import pytest
 
@@ -172,3 +173,31 @@ def test_fixtures_pytest_provides_are_found_on_classes_and_instances() -> None:
         pytest.Config, SimpleNamespace(pluginmanager=_Plugins([_LegacyAsAClass, _AsAnInstance()]))
     )
     assert _cli._provided_by_pytest(config, skip=()) == {"tmpdir", "tmpdir_factory"}
+
+
+class _Ended(Exception):
+    pass
+
+
+def _escape() -> int:
+    raise SystemExit(0)
+
+
+@pytest.mark.parametrize(
+    ("command", "code"),
+    [(lambda: 0, 0), (lambda: 5, 5), (_escape, 1), (lambda: 256, 1), (lambda: True, 1)],
+    ids=["pass", "conflict", "escape", "out-of-range", "not-an-int"],
+)
+def test_the_process_ends_with_the_commands_code_or_1(
+    monkeypatch: pytest.MonkeyPatch, command: Callable[[], int], code: int
+) -> None:
+    ended: list[int] = []
+
+    def end(status: int) -> NoReturn:
+        ended.append(status)
+        raise _Ended
+
+    monkeypatch.setattr(os, "_exit", end)
+    with pytest.raises(_Ended):
+        _cli.leave(command)
+    assert ended == [code]

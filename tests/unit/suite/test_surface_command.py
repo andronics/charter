@@ -128,3 +128,24 @@ def test_an_unexpected_error_is_a_failure(
     code, _, err = write(tmp_path, capsys)
     assert code == 1
     assert "error: surface: unexpected SystemExit" in err
+
+
+def test_it_finds_the_package_from_the_directory_that_holds_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with built(tmp_path, {SNAPSHOT: None}) as root, pytest.MonkeyPatch.context() as monkeypatch:
+        # `python -m` put the working directory first; the install has it on sys.path as well.
+        monkeypatch.syspath_prepend(str(root / "src"))
+        code, _, err = write(root, capsys, cwd=root / "src")
+    assert code == 0, err
+
+
+def test_a_package_that_ends_its_process_on_import_is_never_imported_here(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    patch = {SNAPSHOT: None, f"src/{PACKAGE}/gone.py": "import os\n\nos._exit(0)\n"}
+    with built(tmp_path, patch) as root:
+        code, _, err = write(root, capsys)
+        assert not (root / SNAPSHOT).exists()
+    assert code == 1, err
+    assert f"error: subject: {PACKAGE} isn't imported: importing every module ended before" in err

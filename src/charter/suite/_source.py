@@ -16,7 +16,7 @@ from pathlib import Path
 from types import FunctionType, MethodType
 
 from charter._discovery import Project
-from charter._errors import InvalidError
+from charter._errors import InvalidError, describe
 
 type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -41,17 +41,6 @@ class SourceError(InvalidError):
 def type_name(cls: type) -> str:
     """A class's name as `type` itself holds it, running no metaclass or str subclass."""
     return str.__str__(type.__dict__["__name__"].__get__(cls))
-
-
-def describe(error: BaseException) -> str:
-    """`Type: message` for an error the claimant raised, whose own `__str__` may raise too."""
-    name = type_name(type(error))
-    try:
-        return f"{name}: {error}"
-    except KeyboardInterrupt:
-        raise
-    except BaseException:
-        return name
 
 
 @dataclass(frozen=True)

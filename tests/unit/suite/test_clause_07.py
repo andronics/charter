@@ -1,11 +1,19 @@
 """Clause 7: importing does nothing, and nothing is released in `__del__` or an exit hook."""
 
+import importlib.util
+import py_compile
 import sys
+import tempfile
+import warnings
+from pathlib import Path
 
 import pytest
 
+from charter import _probe
+from charter._discovery import find_project
 from charter.suite import test_clause_07_lifecycle as clause_07
-from tests.unit.suite.builder import CONFIG, FILES, INIT, PACKAGE, SUITE
+from charter.suite._source import project_sources
+from tests.unit.suite.builder import CONFIG, DEPENDENCY, FILES, INIT, PACKAGE, SUITE, built
 from tests.unit.suite.harness import findings, passes, violates
 
 MAIN = f"src/{PACKAGE}/__main__.py"
@@ -287,7 +295,7 @@ def test_an_import_that_does_nothing_passes(patch: dict[str, str | None]) -> Non
 
 
 def test_a_process_that_never_ends_names_the_module(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(clause_07, "TIMEOUT", 2.0)
+    monkeypatch.setattr(_probe, "TIMEOUT", 2.0)
     source = "import threading\n\nthreading.Thread(target=threading.Event().wait).start()\n"
     found = [str(f) for f in findings({OTHER: source}, imported=True)[7]]
     assert any("did not end within 2 s" in f for f in found), found
@@ -329,4 +337,45 @@ def test_a_python_that_cannot_start_is_a_finding(monkeypatch: pytest.MonkeyPatch
 def test_only_a_list_of_pairs_of_strings_is_a_report(
     report: str, problems: list[tuple[str, str]] | None
 ) -> None:
-    assert clause_07._problems(report) == problems
+    assert _probe.problems(report) == problems
+
+
+# A standard library module this platform lacks: msvcrt on Linux, posix on Windows.
+FOREIGN = next(
+    name
+    for name in ("msvcrt", "winreg", "_winapi", "posix", "fcntl", "termios")
+    if importlib.util.find_spec(name) is None
+)
+
+
+def test_a_module_for_another_platform_is_left_out() -> None:
+    passes({OTHER: f"import {FOREIGN}\n"}, imported=True)
+
+
+def test_a_module_that_is_not_there_is_still_found() -> None:
+    patch = {OTHER: "import demo_absent\n"}
+    violates(7, patch, "raised ModuleNotFoundError", also=(8,), imported=True)
+
+
+def _imported(patch: dict[str, str | None], compiled: bool = False) -> list[str]:
+    """Clause 7's import half alone: in this process, pytest makes every warning an error."""
+    with tempfile.TemporaryDirectory() as directory, built(Path(directory), patch) as root:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            if compiled:  # the bytecode cache holds every module, compiled before
+                for path in (root / "src").rglob("*.py"):
+                    py_compile.compile(str(path), doraise=True)
+            project = find_project(root)
+            sources = project_sources(project)
+        return [str(f) for f in clause_07.check_import(root, project, sources)]
+
+
+def test_a_dependencys_own_warning_on_import_is_not_the_modules() -> None:
+    dependency = f"site/{DEPENDENCY}/__init__.py"
+    source = "import warnings\n\nwarnings.warn('old', DeprecationWarning, stacklevel=1)\n"
+    assert _imported({dependency: source + FILES[dependency]}) == []
+
+
+def test_a_warning_given_while_compiling_is_found_whatever_the_cache_holds() -> None:
+    found = _imported({OTHER: "import re\n\nDIGITS = re.compile('\\d+')\n"}, compiled=True)
+    assert any("importing demo_module.other warned SyntaxWarning" in f for f in found), found

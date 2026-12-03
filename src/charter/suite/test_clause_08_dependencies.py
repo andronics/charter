@@ -50,7 +50,15 @@ from charter.suite._metadata import (
 from charter.suite._source import Finding, SourceFile, project_sources
 
 _KIT = "charter"
-_STANDARD = sys.stdlib_module_names | {"__main__"}
+# The standard library names another Python the kit supports has and this one may lack, for an
+# import gated by `sys.version_info`: 3.14 added these to 3.13's, and dropped `_compression`.
+OTHER_PYTHONS = frozenset(
+    {
+        *("_ast_unparse", "_compression", "_hmac", "_py_warnings", "_remote_debugging"),
+        *("_types", "_zstd", "annotationlib", "compression"),
+    }
+)
+_STANDARD = sys.stdlib_module_names | OTHER_PYTHONS | {"__main__"}
 _INSTALLER_DIRECTORIES = ("..", "__pycache__")
 _INSTALLER_SUFFIXES = (".dist-info", ".data", ".egg-info")
 _MODULE_SUFFIXES = frozenset({"py", "pyc", "pyw", "so", "pyd"})
