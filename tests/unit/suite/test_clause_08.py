@@ -113,9 +113,23 @@ def test_an_allowed_import_passes(source: str) -> None:
         ("My.Lib", "My.Lib>=2; python_version>='3'", "my_lib/__init__.py", "import my_lib\n"),
         ("single", "single", "single.py", "import single\n"),
         ("native", "native (>=1)", "native.cpython-313-x86_64-linux-gnu.so", "import native\n"),
+        # Tags of another interpreter or platform: what a RECORD holds isn't what this one runs.
+        ("native", "native", "native.cpython-399-x86_64-linux-gnu.so", "import native\n"),
+        ("native", "native", "native.cp312-win_amd64.pyd", "import native\n"),
+        ("native", "native", "native.abi3.so", "import native\n"),
+        ("native", "native", "native.cpython-399.pyc", "import native\n"),
         ("extra-lib", "extra-lib[fast] ; extra == 'x'", "extra_lib/a.py", "import extra_lib\n"),
     ],
-    ids=["normalised-with-marker", "single-file", "extension", "optional-extra"],
+    ids=[
+        "normalised-with-marker",
+        "single-file",
+        "extension",
+        "extension-other-python",
+        "extension-windows",
+        "extension-stable-abi",
+        "bytecode",
+        "optional-extra",
+    ],
 )
 def test_a_dependency_installed_under_its_own_name_is_allowed_and_no_other(
     name: str, requirement: str, record: str, source: str
@@ -297,6 +311,7 @@ def test_an_unread_dependency_answers_to_its_name_in_any_case() -> None:
 # A repository root: a flat layout, with the helpers beside the package that no one imports.
 FLAT = {
     "sibling/pyproject.toml": "",
+    "sibling/sibling_ext.cpython-399-x86_64-linux-gnu.so": "",
     "sibling/sibling_pkg/__init__.py": "",
     "sibling/sibling_mod.py": "",
     "sibling/tests/__init__.py": "",
@@ -313,7 +328,7 @@ def test_a_flat_editable_install_provides_its_packages_not_its_helpers(helper: s
         "site/_sibling.pth": "../sibling\n",
         **FLAT,
     }
-    passes({**patch, OTHER: "import sibling_pkg\nimport sibling_mod\n"})
+    passes({**patch, OTHER: "import sibling_pkg\nimport sibling_mod\nimport sibling_ext\n"})
     violates(8, {**patch, OTHER: f"import {helper}\n"}, f"`{helper}`")
 
 

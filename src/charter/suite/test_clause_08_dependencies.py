@@ -19,7 +19,6 @@ installed isn't followed. Not seen: an import by call of a name that is relative
 """
 
 import ast
-import inspect
 import os
 import sys
 from collections import deque
@@ -48,6 +47,7 @@ _KIT = "charter"
 _STANDARD = sys.stdlib_module_names | {"__main__"}
 _INSTALLER_DIRECTORIES = ("..", "__pycache__")
 _INSTALLER_SUFFIXES = (".dist-info", ".data", ".egg-info")
+_MODULE_SUFFIXES = frozenset({"py", "pyc", "pyw", "so", "pyd"})
 # What marks a directory as a repository root, and the helpers there that aren't the distribution's:
 # setuptools' flat-layout exclusions.
 _ROOT_MARKERS = ("pyproject.toml", "setup.py", "setup.cfg")
@@ -97,10 +97,22 @@ def top_levels(found: Distribution, editable: bool = True) -> frozenset[str]:
             if editable:
                 names |= _pth_names(found, file)
         else:
-            module = inspect.getmodulename(top)
+            module = _module_name(top)
             if module:
                 names.add(module)
     return frozenset(name for name in names if name.isidentifier())
+
+
+def _module_name(filename: str) -> str | None:
+    """The module a file is, whatever interpreter or platform its tag names.
+
+    Not `inspect.getmodulename`, which knows only the running interpreter's extension tags: a
+    `.cpython-313-...so` read on 3.14, or a `.pyd`, would name nothing.
+    """
+    stem, dot, suffix = filename.rpartition(".")
+    if not dot or suffix not in _MODULE_SUFFIXES:
+        return None
+    return stem.split(".")[0] or None
 
 
 def _pth_names(found: Distribution, file: PackagePath) -> set[str]:
@@ -140,7 +152,7 @@ def _directory_names(directory: Path) -> set[str]:
             if root and not (Path(entry.path) / "__init__.py").is_file():
                 continue
         else:
-            name = inspect.getmodulename(entry.name)
+            name = _module_name(entry.name)
         if not name or not name.isidentifier():
             continue
         if root and (name in _ROOT_HELPERS or name.startswith("_")):
