@@ -308,7 +308,20 @@ def _report(what_and_why: str, hint: str | None) -> None:
 def _say(line: str) -> None:
     """One of the kit's lines, on stderr, after whatever stdout already holds."""
     # Piped, as in a CI log, stdout is block-buffered: pytest's summary would come out last.
-    # A stdout that is closed, broken or absent must not change the exit code.
-    with contextlib.suppress(AttributeError, OSError, ValueError):
+    try:
         sys.stdout.flush()
+    except OSError:
+        _discard_stdout()
+    except (AttributeError, ValueError):
+        pass  # no stdout, or a closed one: nothing is left to flush
     sys.stderr.write(f"{line}\n")
+
+
+def _discard_stdout() -> None:
+    """Point a stdout that can't be flushed at the null device."""
+    # What it still holds is flushed again as Python exits, and failing then would replace the
+    # exit code with 120.
+    with contextlib.suppress(OSError, ValueError):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)

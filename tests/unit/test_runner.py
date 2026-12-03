@@ -184,8 +184,10 @@ def test_piped_output_keeps_the_kits_lines_after_pytests(
 ) -> None:
     # A real process and one pipe, as a CI log is: only there is stdout block-buffered.
     site = suite(install, {"test_x.py": source}).parent
-    environment = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}
-    environment |= {"PYTHONPATH": str(site), "PYTHONDONTWRITEBYTECODE": "1"}
+    # Colour codes would split the lines read below; unbuffered output would hide the fault.
+    unwanted = ("PYTHONUNBUFFERED", "FORCE_COLOR", "PY_COLORS")
+    environment = {k: v for k, v in os.environ.items() if k not in unwanted}
+    environment |= {"PYTHONPATH": str(site), "PYTHONDONTWRITEBYTECODE": "1", "NO_COLOR": "1"}
     done = subprocess.run(
         [sys.executable, "-m", "charter"],
         cwd=role(tmp_path),
@@ -200,6 +202,31 @@ def test_piped_output_keeps_the_kits_lines_after_pytests(
     assert lines[-1].endswith(last), done.stdout
     summary = max(i for i, line in enumerate(lines) if line.startswith("=") and " in " in line)
     assert summary == len(lines) - 2, done.stdout
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_a_stdout_that_cannot_be_flushed_keeps_the_exit_code(code: int) -> None:
+    # A pipe nobody reads. Only a real process shows it: Python flushes again as it exits.
+    script = (
+        "import sys\nfrom charter._cli import _say\n"
+        f"sys.stdout.write('buffered')\n_say('the line')\nraise SystemExit({code})\n"
+    )
+    environment = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}
+    read, write = os.pipe()
+    os.close(read)
+    try:
+        done = subprocess.run(  # noqa: S603 - this interpreter running the script above
+            [sys.executable, "-c", script],
+            env=environment,
+            stdout=write,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    finally:
+        os.close(write)
+    assert (done.returncode, done.stderr) == (code, "the line\n")
 
 
 def test_a_suite_that_collects_nothing_fails_beside_one_that_passes(

@@ -33,6 +33,8 @@ No test builds, installs or downloads anything:
   exit code, stdout and stderr. pytest runs inside the outer pytest (design record 0002, V11), so the run
   counts towards coverage. Each way a run could pass silently has a case in `tests/unit/test_runner.py`;
   what the command can't provoke (a deselection, `--co`) is in `tests/unit/test_tally.py`.
+  The tests of piped and unflushable stdout start a real process, as only there is stdout block-buffered and
+  flushed again at exit.
 - **The schema:** `tests/unit/test_schema_differential.py` runs the kit's interpreter and `jsonschema` (a
   development dependency only) over one corpus of manifests. A new schema keyword needs a case that fails
   without it.
