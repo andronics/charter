@@ -489,3 +489,6 @@ merits, and nothing said what an addition had to be.
 | 2026-12-03 | Clause 3: a module's first release is 1.0.0, asked for with a `Release-As: 1.0.0` footer (not yet tried). A 0.1.0 release would fail the suite. |
 | 2026-12-03 | Part 2, manifest: `record` stays inside the repository root. The schema rejects only a leading slash, so the kit resolves the path and checks. |
 | 2026-12-03 | The clause 6 sketch is illustrative and the kit does not copy it: it imports `__main__`, finds nothing for a dotted package, misses `BaseException` subclasses, counts warnings and would walk a suite subpackage. |
+| 2026-12-03 | Part 2, the suite: the runner passes suite directories to pytest, not `--pyargs` names, and reads none of the claimant's pytest configuration or conftest files ([0002](0002-python-kit.md)). |
+| 2026-12-03 | Part 2, subjects: a role contract's fixtures come from the claimant's `tests/charter_fixtures.py`, not its `conftest.py`. |
+| 2026-12-03 | Clause 9: the runner fails unless every collected test of every claimed suite passed, not only on a skip, and when two distributions offer one suite. |

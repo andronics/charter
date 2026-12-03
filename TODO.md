@@ -8,8 +8,8 @@ the team (and its AI assistants) should know at a glance.
 Progress on [0001](docs/design/0001-module-charter.md), in order:
 
 - [x] 0001 approved and its amendments recorded
-- [ ] First pull request reviewed and merged (maintainer)
-- [ ] Record 0002, the Python kit: drafted, goes in its own pull request
+- [x] First pull request reviewed and merged
+- [x] [Record 0002](docs/design/0002-python-kit.md), the Python kit, approved
 - [ ] Kit: manifest check, suite discovery, runner
 - [ ] Prove the kit on a scratch module rendered from the templates
 - [ ] Suite: a check for each clause, then an adversarial review
@@ -18,7 +18,7 @@ Progress on [0001](docs/design/0001-module-charter.md), in order:
 - [ ] First modules (secrets, settings), then 1.0.0 (maintainer)
 - [ ] Later modules and consumer migration
 
-Waiting on the maintainer: repository ruleset and wiki; whether to file the template requests (a
+Waiting on the maintainer: repository ruleset, wiki, and letting Actions open pull requests; whether to file the template requests (a
 Dependabot ignore hook for git pins, a spec-only overlay).
 
 ## Decided against (don't re-propose without reading this first)
@@ -61,3 +61,16 @@ Dependabot ignore hook for git pins, a spec-only overlay).
   release line (REP) ([0001](docs/design/0001-module-charter.md)).
 - Modules starting at 0.x: a breaking change and a feature bump the same number
   ([0001](docs/design/0001-module-charter.md)).
+- `jsonschema` or `fastjsonschema` at run time: four packages in every claimant, or no draft 2020-12 ([0002](docs/design/0002-python-kit.md)).
+- Checking the manifest fields by hand: a second definition that drifts from the schema
+  ([0002](docs/design/0002-python-kit.md)).
+- One schema copy inside `src/charter/`, force-include, a symlink or a build hook: moves the spec into one language, breaks editable installs or adds build code ([0002](docs/design/0002-python-kit.md)).
+- `pytest --pyargs` or honouring the claimant's pytest config: its coverage floor, filters and conftests decide the verdict ([0002](docs/design/0002-python-kit.md)).
+- `--confcutdir` instead of `--noconftest`: leaks the claimant's root conftest
+  ([0002](docs/design/0002-python-kit.md)).
+- pytest in a subprocess, or one `pytest.main` per suite: serialised fixtures and lost coverage, or several reports to merge ([0002](docs/design/0002-python-kit.md)).
+- Role fixtures in `conftest.py`, a manifest key or an entry point: unreliable, a cross-language field, or test code in the wheel ([0002](docs/design/0002-python-kit.md)).
+- Finding the package through `importlib.metadata`, a `package` key or the build config: fails when editable, or a field no module needs yet ([0002](docs/design/0002-python-kit.md)).
+- Trusting pytest's exit code or failing only on skips: empty suites, deselection and xpass pass silently ([0002](docs/design/0002-python-kit.md)).
+- A `charter` console script, selection flags or pytest as an extra: a name clash, CI running less than claimed, or run-time failures ([0002](docs/design/0002-python-kit.md)).
+- Passing every 0.x version, or none: pinnable 0.x releases, or no CI before the first release ([0002](docs/design/0002-python-kit.md)).
