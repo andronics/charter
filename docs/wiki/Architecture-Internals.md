@@ -39,15 +39,15 @@ flowchart LR
 | `charter/pytest.ini` | The only pytest configuration a run reads: `xfail_strict`, and a summary of every non-pass |
 | `charter/suite/` | `charter-v1`'s suite: one test module per clause, each asserting that a pure function's list of findings is empty |
 | `charter/suite/test_clause_01_record.py` | Clause 1: the scope record exists, each `setup` entry resolves |
-| `charter/suite/test_clause_02_surface.py` | Clause 2: `__all__` resolves, and the surface equals `charter-surface.json` |
+| `charter/suite/test_clause_02_surface.py` | Clause 2: `__all__` resolves, the exports are fully annotated, and the surface equals `charter-surface.json` |
 | `charter/suite/surface.py` | Clause 2's rendering (`exports`, `entry`, `dumps`, `differences`) and `python -m charter.suite.surface`, which writes the snapshot |
 | `charter/suite/test_clause_03_versioning.py` | Clause 3: the installed version, read with its own PEP 440 pattern, and a static one in `pyproject.toml` |
 | `charter/suite/test_clause_04_configuration.py` | Clause 4: environment reads outside setup functions |
-| `charter/suite/test_clause_05_observability.py` | Clause 5: output configuration outside setup functions; OpenTelemetry SDK and exporter imports and requirements |
+| `charter/suite/test_clause_05_observability.py` | Clause 5: output configuration and other loggers outside setup functions; OpenTelemetry SDK and exporter imports and requirements |
 | `charter/suite/test_clause_06_errors.py` | Clause 6: imports every module the source model lists, reads its exception classes through `type` so that none of the claimant's code runs, and scans functions for class statements |
 | `charter/suite/test_clause_07_lifecycle.py` | Clause 7: the import half (`check_import`, which runs `_import_probe.py` in a new process and reads its report), and the source half, `__del__` and `atexit` |
 | `charter/suite/_import_probe.py` | A script, never imported but for its `MARKER`: reads its payload from stdin, puts the parent's `sys.path` in place, adds an audit hook for thread starts, imports each module in turn and writes one report line with a token the parent chose |
-| `charter/suite/test_clause_08_dependencies.py` | Clause 8: the import walk, `dependencies` mapping each import name to the installed distributions that provide it (`top_levels` reads a distribution's files and editable `.pth`), uninstalled requirements and cycles; `check_dependencies` is what both the shipped test and the unit harness run |
+| `charter/suite/test_clause_08_dependencies.py` | Clause 8: the import walk, `dependencies` mapping each import name to the installed distributions that provide it (`top_levels` reads a distribution's files and editable `.pth`), run-time requirements on a kit or suite, uninstalled requirements and cycles; `check_dependencies` is what both the shipped test and the unit harness run |
 | `charter/suite/_metadata.py` | A distribution's `Requires-Dist`, read without `packaging`: name, requested extras, and a three-valued reading of the marker's `extra` (gated, or active for given extras) |
 | `charter/suite/_source.py` | The source model charter-v1's checks share: findings, the package's files, import aliases, `TYPE_CHECKING` blocks, setup functions |
 

@@ -190,15 +190,17 @@ class SourceFile:
         scopes.append(self.tree)
         return scopes
 
-    def qualified_names(self, node: ast.expr) -> frozenset[str]:
+    def qualified_names(self, node: ast.expr, *, bound_stars: bool = True) -> frozenset[str]:
         """What a Name or Attribute chain names: after `import os as o`, `o.environ` is os.environ.
 
         A name bound nowhere stands for itself, so a builtin is itself (`print`). Several imports
         of one name in one scope give every candidate, and `from x import *` adds `x.name`. A local
-        that isn't an import, or a call or subscript in the chain, gives nothing.
+        that isn't an import, or a call or subscript in the chain, gives nothing. With
+        `bound_stars` false, a name some scope binds takes nothing from a star import.
         """
         if isinstance(node, ast.Attribute):
-            return frozenset(f"{base}.{node.attr}" for base in self.qualified_names(node.value))
+            bases = self.qualified_names(node.value, bound_stars=bound_stars)
+            return frozenset(f"{base}.{node.attr}" for base in bases)
         if not isinstance(node, ast.Name):
             return frozenset()
         stars: set[str] = set()
@@ -209,7 +211,7 @@ class SourceFile:
             names = self._bindings.get(scope, {})
             stars |= {f"{base}.{node.id}" if base else node.id for base in names.get(_STAR, ())}
             if node.id in names:
-                return frozenset(names[node.id] | stars)
+                return frozenset(names[node.id] | (stars if bound_stars else set()))
         return frozenset({node.id} | stars)
 
     def is_local(self, node: ast.expr) -> bool:
@@ -268,6 +270,13 @@ class SourceFile:
             isinstance(level, ast.Constant) and isinstance(level.value, int) and level.value == 0
             for level in levels
         )
+
+    def in_class_body(self, node: ast.AST) -> bool:
+        """Whether a def sits in a class body itself, under `if` or `try` too: a method."""
+        parent = self._parents.get(node)
+        while parent is not None and not isinstance(parent, _SCOPES):
+            parent = self._parents.get(parent)
+        return isinstance(parent, ast.ClassDef)
 
     def enclosing_class(self, node: ast.AST) -> ast.ClassDef | None:
         """The innermost class `node` is inside, through any functions between."""

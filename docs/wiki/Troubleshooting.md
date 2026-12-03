@@ -247,6 +247,11 @@ charter.suite.surface` and commit the file with it; a name removed or changed is
 added isn't. If it isn't meant, undo it. "the snapshot is not JSON" or "a JSON list" means the file was
 edited by hand: write it again.
 
+### "...: clause 2: `NAME`: no annotation on ..."
+
+Annotate every parameter and the return of what the module exports, dunder methods included (`-> None`
+where nothing is returned). `self`, `cls` and `__init__`'s return need none.
+
 ### "...: clause 2: `NAME`: reading what it is raised ..."
 
 Something exported raised when the suite asked what it is: its `__wrapped__`, `__class__` or metaclass. The
@@ -295,6 +300,12 @@ name is found too: import it in the setup function's body. The suite can't tell 
 object, so a `setLevel` method, or a `handlers` or `propagate` attribute of something other than `self`, is
 found too: rename it. `self.handlers` and `self.propagate` are found only in a class with `logging.Logger`
 as a base.
+
+### "...: clause 5: `logging....` outside ..." or "...: `getLogger...` ... outside ..."
+
+The call goes to the root logger, or to a logger that isn't the module's, so the application can't tell the
+record is yours. Use `_LOGGER = logging.getLogger(__name__)`, or a child of it. A setup function may use any
+logger.
 
 ### "...: clause 5: declares `opentelemetry-...`: ..."
 
@@ -369,6 +380,12 @@ only when the requirement leading to it asks for that extra (`middle[plugins]`).
 
 `charter` and every suite package are development dependencies only. Meet a contract by shape, without
 importing it, or use what you need under `if TYPE_CHECKING:`.
+
+### "...: clause 8: declares `...`, a kit: ..." (or "which publishes a suite and ...")
+
+Move the requirement out of `[project] dependencies` into a development dependency group. A definer whose
+suite needs it may put it in an extra. A distribution that publishes a suite may stay where the module
+imports its code at run time (not only under `TYPE_CHECKING`).
 
 ### "...: clause 8: imports `...`, its own suite: only the suite may"
 

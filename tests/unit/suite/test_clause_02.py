@@ -192,6 +192,100 @@ def test_known_gap_an_inherited_method_is_not_part_of_the_surface() -> None:
     passes({ERRORS: errors, SNAPSHOT: snapshot})
 
 
+def exporting(source: str) -> dict[str, str | None]:
+    """The claimant also exporting `extra`, which `source` defines in a module of its own."""
+    names = ALL[:-1] + ', "extra"]'
+    imported = f"from {PACKAGE}.other import extra\n\n{names}"
+    return {**init(ALL, imported), OTHER: source}
+
+
+OVERLOADS = "from typing import overload\n\n\n"
+
+
+@pytest.mark.parametrize(
+    ("source", "missing"),
+    [
+        ("def extra(a) -> None:\n    pass\n", "`extra`: no annotation on a"),
+        ("def extra(a: int):\n    pass\n", "`extra`: no annotation on the return"),
+        ("async def extra(a: int, /, *, b) -> None:\n    pass\n", "no annotation on b"),
+        ("def extra(*a, **k) -> None:\n    pass\n", "no annotation on *a, **k"),
+        ("def extra(self) -> None:\n    pass\n", "no annotation on self"),
+        (
+            "class extra:\n    def go(self, a) -> None:\n        pass\n",
+            "`extra.go`: no annotation on a",
+        ),
+        (
+            "class extra:\n    def go(self):\n        pass\n",
+            "`extra.go`: no annotation on the return",
+        ),
+        (
+            "class extra:\n    def __init__(self, a):\n        pass\n",
+            "`extra.__init__`: no annotation on a",
+        ),
+        ("class extra:\n    def __len__(self):\n        return 0\n", "`extra.__len__`"),
+        (
+            "class extra:\n    @staticmethod\n    def go(a) -> None:\n        pass\n",
+            "no annotation on a",
+        ),
+        (
+            "class extra:\n    if True:\n        def go(self, a) -> None:\n            pass\n",
+            "`extra.go`",
+        ),
+        (
+            "class _C:\n    def go(self, a) -> None:\n        pass\n\n\nextra = _C().go\n",
+            "`extra`: no annotation on a",
+        ),
+        (
+            OVERLOADS + "@overload\ndef extra(a: int) -> int: ...\n"
+            "@overload\ndef extra(a): ...\ndef extra(a):\n    return a\n",
+            "`extra`: no annotation on a, the return",
+        ),
+    ],
+    ids=[
+        "parameter",
+        "return",
+        "keyword-only",
+        "variadic",
+        "function-self",
+        "method-parameter",
+        "method-return",
+        "init-parameter",
+        "dunder",
+        "staticmethod",
+        "conditional",
+        "bound-method",
+        "overload",
+    ],
+)
+def test_an_exported_def_without_full_annotations_is_found(source: str, missing: str) -> None:
+    violates(2, exporting(source), missing, resnapshot=True)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "class extra:\n    def __init__(self, a: int):\n        pass\n\n"
+        "    def go(self) -> None:\n        pass\n\n"
+        "    @classmethod\n    def build(cls) -> None:\n        pass\n\n"
+        "    def __new__(cls, a: int) -> 'extra':\n        return super().__new__(cls)\n\n"
+        "    def _private(self, a):\n        pass\n",
+        "def extra(a: int) -> None:\n    def inner(b):\n        pass\n",
+        OVERLOADS + "@overload\ndef extra(a: int) -> int: ...\n"
+        "@overload\ndef extra(a: str) -> str: ...\ndef extra(a):\n    return a\n",
+        OVERLOADS + "class extra:\n    @overload\n    def go(self, a: int) -> int: ...\n"
+        "    @overload\n    def go(self, a: str) -> str: ...\n"
+        "    def go(self, a):\n        return a\n",
+    ],
+    ids=["class", "inner-function", "overloaded-function", "overloaded-method"],
+)
+def test_a_fully_typed_export_passes(source: str) -> None:
+    passes(exporting(source), resnapshot=True)
+
+
+def test_known_gap_an_exported_lambda_passes() -> None:
+    passes(exporting("extra = lambda a: a\n"), resnapshot=True)
+
+
 GOLDEN_SOURCE = '''\
 """Every form the surface renders, held byte for byte on each Python the kit supports."""
 
@@ -488,3 +582,52 @@ def test_a_submodule_in_all_resolves_as_a_star_import_does() -> None:
 def test_a_submodule_in_all_that_fails_to_import_is_a_finding() -> None:
     patch = {INIT: WITH_SUBMODULE, SUBMODULE: "raise SystemExit(0)\n"}
     violates(2, patch, "`__all__` lists 'extras': importing it raised SystemExit")
+
+
+FACTORY = (
+    "class _Factory:\n    def make(self) -> object:\n"
+    "        def inner(a) -> None:\n            pass\n\n"
+    "        return inner\n\n\nextra = _Factory().make()\n"
+)
+CONDITIONAL = (
+    "class _C:\n    try:\n        if True:\n"
+    "            def go(self) -> None:\n                pass\n"
+    "    finally:\n        pass\n\n\nextra = _C.go\n"
+)
+
+
+def test_a_function_inside_a_method_keeps_its_first_parameter() -> None:
+    violates(2, exporting(FACTORY), "no annotation on a", resnapshot=True)
+
+
+def test_a_def_under_if_or_try_in_a_class_body_is_a_method() -> None:
+    passes(exporting(CONDITIONAL), resnapshot=True)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def _impl(self, a) -> None:\n    pass\n\n\nclass extra:\n    go = _impl\n",
+        "class extra:\n    def _impl(self, a) -> None:\n        pass\n\n    go = _impl\n",
+    ],
+    ids=["module-function", "private-method"],
+)
+def test_a_method_assigned_in_the_class_body_is_checked(source: str) -> None:
+    violates(2, exporting(source), "`extra.go`: no annotation on a", resnapshot=True)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from os.path import join as _join\n\n\nclass extra:\n    go = _join\n",
+        "def _impl(a):\n    pass\n\n\nclass extra:\n    go = staticmethod(_impl)\n",
+    ],
+    ids=["imported", "wrapped-by-call"],
+)
+def test_known_gap_a_method_assigned_any_other_way_passes(source: str) -> None:
+    passes(exporting(source), resnapshot=True)
+
+
+def test_known_gap_what_an_exported_submodule_holds_is_not_checked() -> None:
+    patch = {INIT: WITH_SUBMODULE, SUBMODULE: "def untyped(a):\n    pass\n"}
+    passes(patch, resnapshot=True)

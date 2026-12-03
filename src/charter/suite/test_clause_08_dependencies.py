@@ -15,6 +15,12 @@ a marker must be installed.
 No declared dependency may depend back on the module, through `Requires-Dist` at any depth, except
 through an edge that only an extra nobody on the path requests brings. A distribution that isn't
 installed isn't followed. Not seen: an import by call of a name that is relative or computed.
+No requirement that an install without extras may bring is on `charter`, nor on another
+distribution that publishes a suite unless the module imports something of it: a module that also
+defines a role, or an API package, is depended on for its code. Where distributions share a top
+level, the full imported name says whose is imported; one whose files list nothing under it (an
+editable install) counts as imported. One that isn't installed isn't known to publish a suite.
+
 `TYPE_CHECKING` blocks are exempt. That the record names each dependency is left to review.
 """
 
@@ -336,6 +342,86 @@ def _within(name: str, packages: tuple[str, ...]) -> str | None:
     return next((p for p in packages if f"{name}.".startswith(f"{p}.")), None)
 
 
+def check_run_time(
+    root: Path, project: Project, sources: Sequence[SourceFile], known: Dependencies
+) -> list[Finding]:
+    """Every requirement on the kit, or on a suite's distribution nothing imports, ungated."""
+    used: set[str] = set()
+    for source in sources:
+        for node in ast.walk(source.tree):
+            if source.in_type_checking(node):
+                continue
+            for name in source.imported(node):
+                used |= _imported_from(name, known)
+    findings = set()
+    for requirement in declared_requirements(project):
+        if requirement.extra_gated:
+            continue
+        if requirement.key == _KIT:
+            why = "a kit: nothing depends at run time on a kit"
+        elif requirement.key not in used and _publishes_a_suite(requirement.name):
+            why = (
+                "which publishes a suite and the module imports nothing of it: nothing depends"
+                " at run time on a suite"
+            )
+        else:
+            continue
+        message = f"declares `{requirement.name}`, {why}; move it to a development dependency"
+        findings.add(message)
+    return [Finding(root / "pyproject.toml", 1, 8, message) for message in sorted(findings)]
+
+
+def _imported_from(name: str, known: Dependencies) -> frozenset[str]:
+    """The distributions, by normalised name, whose code importing `name` may reach."""
+    parts = name.split(".")
+    providers = known.providers.get(parts[0], frozenset())
+    if not providers:
+        # Its own name: all that's known of a distribution that can't be read.
+        return frozenset({normalised(parts[0])})
+    if len(providers) == 1:
+        return providers
+    files = {key: _files_under(known.names.get(key, key), parts[0]) for key in providers}
+    unlisted = {key for key, listed in files.items() if not listed}
+    # The longest prefix some provider has: the rest is a name inside a module.
+    for length in range(len(parts), 0, -1):
+        found = {key for key, listed in files.items() if _has_module(listed, parts[:length])}
+        if found:
+            return frozenset(found | unlisted)
+    return frozenset(unlisted)
+
+
+def _files_under(name: str, top: str) -> list[tuple[str, ...]]:
+    try:
+        files = distribution(name).files or ()
+    except PackageNotFoundError:
+        return []
+    return [f.parts for f in files if f.parts[0] == top or _module_name(f.parts[0]) == top]
+
+
+def _has_module(files: list[tuple[str, ...]], parts: list[str]) -> bool:
+    """Whether one of `files` is the module `parts`, its `__init__`, or, below the top level, is
+    inside it: a bare shared namespace is nobody's."""
+    depth = len(parts)
+    for file in files:
+        if list(file[: depth - 1]) != parts[:-1] or len(file) < depth:
+            continue
+        if len(file) == depth:
+            if _module_name(file[-1]) == parts[-1]:
+                return True
+        elif file[depth - 1] == parts[-1] and (
+            depth > 1 or (len(file) == 2 and _module_name(file[1]) == "__init__")
+        ):
+            return True
+    return False
+
+
+def _publishes_a_suite(name: str) -> bool:
+    try:
+        return bool(distribution(name).entry_points.select(group=GROUP))
+    except PackageNotFoundError:
+        return False
+
+
 def check_installed(root: Path, project: Project) -> list[Finding]:
     """Every declared requirement without a marker that isn't installed: nothing maps it."""
     findings = []
@@ -407,11 +493,16 @@ def _path_back(start: Requirement, own: str) -> list[str] | None:
 def check_dependencies(
     root: Path, project: Project, sources: Sequence[SourceFile]
 ) -> list[Finding]:
-    """Uninstalled declarations and every import: what the shipped test and the harness run."""
+    """Declarations and every import: what the shipped test and the harness run."""
+    known = dependencies(project)
     imports = check_imports(
-        sources, project.package, project.suite_packages, installed_suites(), dependencies(project)
+        sources, project.package, project.suite_packages, installed_suites(), known
     )
-    return [*check_installed(root, project), *imports]
+    return [
+        *check_installed(root, project),
+        *check_run_time(root, project, sources, known),
+        *imports,
+    ]
 
 
 def test_every_import_is_allowed(project_root: Path, project: Project) -> None:

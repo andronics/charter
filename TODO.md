@@ -22,6 +22,7 @@ Progress on [0001](docs/design/0001-module-charter.md), in order:
     dependency no longer hides undeclared imports; cycles
   - [x] Clauses 3 and 6
   - [x] Clause 7, import half; clause 2, with the `charter-surface.json` format and `python -m charter.suite.surface`
+  - [x] Adversarial findings in clauses 2 (annotations), 5 (other loggers) and 8 (kit as a requirement)
 - [x] Replace every `<!-- guidance -->` comment in docs/wiki/ (a Release PR is blocked until then)
 - [ ] Rehearsal release 0.1.0 (maintainer)
 - [ ] First modules (secrets, settings), then 1.0.0 (maintainer)

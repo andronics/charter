@@ -487,7 +487,57 @@ def test_what_isnt_a_cycle_back_to_the_module_passes(patch: dict[str, str | None
     ids=["import", "from", "deferred", "call"],
 )
 def test_importing_the_kit_is_found_even_when_declared(source: str) -> None:
-    violates(8, {**declaring("charter"), OTHER: source}, "a kit")
+    # Declared in an extra, so that only the import is wrong.
+    violates(8, {**declaring("charter; extra == 'x'"), OTHER: source}, "a kit")
+
+
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        "charter",
+        "Charter>=0",
+        "charter; python_version >= '3'",
+        "charter; extra == 'x' or os_name != ''",
+    ],
+    ids=["bare", "versioned", "platform-marker", "not-only-an-extra"],
+)
+def test_the_kit_as_a_run_time_requirement_is_found(requirement: str) -> None:
+    violates(8, declaring(requirement), "nothing depends at run time on a kit")
+
+
+def test_the_kit_in_an_extra_passes() -> None:
+    passes(declaring("charter; extra == 'suite'", "charter; extra == 'dev' and os_name != ''"))
+
+
+# A distribution that publishes a suite, as a role definer or a clause 10 API package does.
+DEFINER = installed(
+    "definer", "definer/__init__.py", entry_points="[charter.suites]\nrole-v1 = definer.suite\n"
+)
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["", "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    import definer\n"],
+    ids=["never-imported", "type-checking-only"],
+)
+def test_a_run_time_requirement_on_a_suite_nothing_imports_is_found(source: str) -> None:
+    violates(8, {**declaring("definer"), **DEFINER, OTHER: source}, "`definer`, which publishes")
+
+
+@pytest.mark.parametrize(
+    ("requirement", "source"),
+    [
+        # A module below this one that also defines a role: its code is what's depended on.
+        ("definer", "import definer\n"),
+        ("definer", "def f() -> None:\n    from definer import thing\n"),
+        ("definer; extra == 'suite'", ""),
+    ],
+    ids=["imported", "imported-late", "extra"],
+)
+def test_a_definer_whose_code_is_used_or_that_an_extra_brings_passes(
+    requirement: str, source: str
+) -> None:
+    passes({**declaring(requirement), **DEFINER, OTHER: source})
 
 
 @pytest.mark.parametrize(
@@ -542,3 +592,46 @@ def test_the_kit_may_import_itself_but_not_its_suite() -> None:
 
 def test_known_gap_a_relative_import_by_call_of_the_own_suite_passes() -> None:
     passes({OTHER: "import importlib\n\nimportlib.import_module('.suite', __package__)\n"})
+
+
+# One namespace, two distributions: only one of them publishes a suite.
+SHARED = {
+    **declaring("definer-ns", "other-ns"),
+    **installed(
+        "definer-ns",
+        "ns/definer/__init__.py",
+        entry_points="[charter.suites]\nrole-v1 = ns.definer.suite\n",
+    ),
+    **installed("other-ns", "ns/other/__init__.py", "ns/single.py"),
+}
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["import ns.other\n", "from ns import other\n", "from ns.single import x\n", "import ns\n"],
+    ids=["import", "from", "module", "bare"],
+)
+def test_importing_a_neighbour_in_a_namespace_does_not_use_a_definer(source: str) -> None:
+    violates(8, {**SHARED, OTHER: source}, "`definer-ns`, which publishes")
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["import ns.definer\n", "from ns import definer\n", "from ns.definer.deep import x\n"],
+    ids=["import", "from", "inside"],
+)
+def test_importing_a_definers_part_of_a_namespace_passes(source: str) -> None:
+    passes({**SHARED, OTHER: source})
+
+
+def test_known_gap_a_namespace_provider_whose_files_say_nothing_counts_as_used() -> None:
+    editable = installed(
+        "definer-ns", "_definer.pth", entry_points="[charter.suites]\nrole-v1 = ns.definer.suite\n"
+    )
+    patch = {
+        **SHARED,
+        **editable,
+        "site/_definer.pth": "../sibling\n",
+        "sibling/ns/definer/__init__.py": "",
+    }
+    passes({**patch, OTHER: "import ns.other\n"})
