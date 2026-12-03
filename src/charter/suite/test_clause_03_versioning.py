@@ -42,7 +42,10 @@ def _normalised(version: str) -> object:
         (_PRE.get(pre, pre), int(match["pre_n"] or 0)) if pre else None,
         int(match["post_n1"] or match["post_n2"] or 0) if match["post"] else None,
         int(match["dev_n"] or 0) if match["dev"] else None,
-        tuple(re.split(r"[-_.]", local.lower())) if local else None,
+        # PEP 440 compares a numeric local part as a number: `001` is `1`.
+        tuple(int(p) if p.isdigit() else p for p in re.split(r"[-_.]", local.lower()))
+        if local
+        else None,
     )
 
 

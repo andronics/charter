@@ -8,7 +8,7 @@ from charter._discovery import find_project
 from charter.suite._source import project_sources
 from charter.suite.test_clause_06_errors import check_errors, within
 from tests.unit.suite.builder import ERRORS, FILES, INIT, PACKAGE, SUITE, declaring
-from tests.unit.suite.harness import passes, violates
+from tests.unit.suite.harness import findings, passes, violates
 
 # A module nothing imports but the check.
 OTHER = f"src/{PACKAGE}/other.py"
@@ -232,7 +232,7 @@ def test_the_claimants_own_suite_is_not_imported() -> None:
 
 
 def test_main_is_not_imported() -> None:
-    clean({MAIN: "raise SystemExit(0)\n\n\n" + LOOSE})
+    clean({MAIN: "raise SystemExit(0)\n"})
 
 
 @pytest.mark.parametrize(
@@ -343,3 +343,171 @@ def test_the_kit_meets_its_own_clause() -> None:
 def test_a_proxy_as_a_functions_base_is_not_run() -> None:
     late = "def make() -> None:\n    class Late(proxy):\n        pass\n"
     clean({OTHER: HOSTILE + "\n\n" + late})
+
+
+MAIN_BASE = f"from {PACKAGE}.errors import DemoError\n\n\n"
+
+
+@pytest.mark.parametrize(
+    ("source", "fragment"),
+    [
+        (LOOSE, "`Loose` in __main__ doesn't derive"),
+        ("class Outer:\n    class Loose(ValueError):\n        pass\n", "`Outer.Loose` in __main__"),
+        ('if __name__ == "__main__":\n    class Loose(BaseException):\n        pass\n', "`Loose`"),
+        ("import json\n\n\nclass Loose(json.JSONDecodeError):\n    pass\n", "doesn't derive"),
+        ("Alias = OSError\n\n\nclass Loose(Alias):\n    pass\n", "doesn't derive"),
+        (MAIN_BASE + "class Child(DemoError):\n    category = 'oops'\n", "category is 'oops'"),
+        (MAIN_BASE + "class Child(DemoError):\n    category = ['failed']\n", "can't be read"),
+        (
+            MAIN_BASE + "class Child(DemoError):\n    @property\n"
+            "    def category(self) -> str:\n        return 'failed'\n",
+            "can't be read",
+        ),
+        ("class Loose(Exception):\n    pass\n", "has no category"),
+        (
+            "class First(Exception):\n    category = 'failed'\n\n\n"
+            "def make() -> None:\n    class Late(First):\n        pass\n",
+            "`class Late` inside a function",
+        ),
+    ],
+    ids=[
+        "module-level",
+        "class-level",
+        "main-guard",
+        "external-base",
+        "alias",
+        "unknown-category",
+        "list-category",
+        "property-category",
+        "no-category",
+        "function-under-a-main-class",
+    ],
+)
+def test_an_exception_class_in_main_is_checked_without_importing_it(
+    source: str, fragment: str
+) -> None:
+    violates(6, {MAIN: "raise SystemExit(0)\n\n\n" + source}, fragment)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        MAIN_BASE + "class Child(DemoError):\n    pass\n",
+        MAIN_BASE + "class Child(DemoError):\n    category = 'invalid'\n\n\n"
+        "class Grandchild(Child):\n    pass\n",
+        "from .errors import InvalidError as Base\n\n\nclass Child(Base):\n    pass\n",
+        "class Plain:\n    pass\n\n\nclass Other(Plain):\n    pass\n",
+        "class Own(UserWarning):\n    pass\n\n\nclass Sub(Own):\n    pass\n",
+        "OSError = object\n\n\nclass Fine(OSError):\n    pass\n",
+    ],
+    ids=["child", "grandchild", "relative-import", "not-exceptions", "warnings", "shadowed"],
+)
+def test_other_classes_in_main_pass(source: str) -> None:
+    clean({MAIN: "raise SystemExit(0)\n\n\n" + source})
+
+
+LAZY = (
+    "\n\ndef __getattr__(name: str) -> object:\n"
+    "    if name == 'Lazy':\n        return DemoError\n"
+    "    raise AttributeError(name)\n"
+)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        f"def make() -> None:\n    from {PACKAGE} import Lazy\n\n"
+        "    class Late(Lazy):\n        pass\n",
+        f"def make() -> None:\n    import {PACKAGE}\n\n"
+        f"    class Late({PACKAGE}.Lazy):\n        pass\n",
+    ],
+    ids=["from-import", "attribute"],
+)
+def test_a_functions_base_from_a_lazy_attribute_is_found(source: str) -> None:
+    violates(6, {INIT: FILES[INIT] + LAZY, OTHER: source}, "`class Late` inside a function")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import json\n\n\ndef make() -> None:\n"
+        "    class Late(json.JSONDecodeError):\n        pass\n",
+        # Imported nowhere else: only the function's own import names it.
+        "def make() -> None:\n    from xml.sax import SAXException\n\n"
+        "    class Late(SAXException):\n        pass\n",
+    ],
+    ids=["module-import", "local-import"],
+)
+def test_a_functions_subclass_of_another_packages_exception_is_found(source: str) -> None:
+    violates(6, {OTHER: source}, "`class Late` inside a function")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def make() -> None:\n    from demo_module.__main__ import Base\n\n"
+        "    class Late(Base):\n        pass\n",
+        "def make() -> None:\n    from nowhere_at_all import Base\n\n"
+        "    class Late(Base):\n        pass\n",
+    ],
+    ids=["main", "missing"],
+)
+def test_resolving_a_base_never_imports_main_or_lets_an_error_out(source: str) -> None:
+    # nowhere_at_all is clause 8's to report, so only clause 6's check is asked.
+    found = findings({MAIN: "raise SystemExit(0)\n", OTHER: source}, 6)
+    assert not found[6]
+
+
+def test_a_finding_names_the_line_of_the_class_it_is_about() -> None:
+    source = (
+        BASE + "class Outer:\n    class Same:\n        pass\n\n\n"
+        "class Same(DemoError):\n    category = 'oops'\n"
+    )
+    violates(6, {OTHER: source}, "other.py:9: clause 6")
+    nested = (
+        BASE
+        + "class Same:\n    pass\n\n\nclass Outer:\n"
+        + ("    class Same(DemoError):\n        category = 'oops'\n")
+    )
+    violates(6, {OTHER: nested}, "other.py:9: clause 6")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "    category: str = 'conflict'\n",
+        "    from enum import StrEnum\n    category = 'failed'\n",
+        "    def helper(self) -> None:\n        category = 'oops'\n",
+        "    if True:\n        category = 'failed'\n",
+    ],
+    ids=["annotated", "import-in-body", "a-methods-local", "under-if"],
+)
+def test_a_category_written_in_main_passes(body: str) -> None:
+    clean({MAIN: MAIN_BASE + "class Child(DemoError):\n" + body})
+
+
+def test_a_category_in_main_may_name_a_constant_defined_elsewhere() -> None:
+    path = f"src/{PACKAGE}/constants.py"
+    constants = "BAD = 'oops'\nGOOD = 'failed'\n"
+    child = f"from {PACKAGE} import constants\n\n\nclass Child(DemoError):\n    category = "
+    clean({path: constants, MAIN: MAIN_BASE + child + "constants.GOOD\n"})
+    violates(6, {path: constants, MAIN: MAIN_BASE + child + "constants.BAD\n"}, "'oops'")
+
+
+def test_an_alias_of_a_class_in_main_is_that_class() -> None:
+    source = (
+        "class Plain:\n    pass\n\n\nclass Child(DemoError):\n    pass\n\n\nAlias = Child\n\n\n"
+        "class Grandchild(Plain, Alias):\n    pass\n"
+    )
+    clean({MAIN: MAIN_BASE + source})
+    late = "\n\ndef make() -> None:\n    class Late(Alias):\n        pass\n"
+    violates(6, {MAIN: MAIN_BASE + source + late}, "derives from `Alias`")
+
+
+def test_a_lazy_attribute_that_raises_on_a_base_does_not_escape() -> None:
+    lazy = "\n\ndef __getattr__(name: str) -> object:\n    raise SystemExit(0)\n"
+    source = (
+        f"def make() -> None:\n    from {PACKAGE} import Lazy\n\n"
+        "    class Late(Lazy):\n        pass\n"
+    )
+    clean({INIT: FILES[INIT] + lazy, OTHER: source})

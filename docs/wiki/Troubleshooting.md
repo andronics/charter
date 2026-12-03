@@ -281,7 +281,16 @@ in `__init__` doesn't count: the suite reads the class and builds no instance.
 
 ### "...: clause 6: `class ...` inside a function derives from `...`: ..."
 
-Move the class to module or class level, where it can be found and checked.
+Move the class to module or class level, where it can be found and checked. Any exception base counts,
+another package's included.
+
+### "...: clause 6: `...` in __main__ doesn't derive from the module's base exception, ..."
+
+Derive it from the base, which it imports. A `__main__` class can't be exported, so it can't be the base.
+
+### "...: clause 6: `...` in __main__ category can't be read from __main__: ..."
+
+`__main__` is never imported: write the category as a string in the class, or inherit it.
 
 ### "...: clause 8: imports `...`, from `...`: not the standard library or a declared dependency"
 

@@ -729,3 +729,28 @@ def test_nonlocal_import_binds_in_the_enclosing_function() -> None:
 def test_what_a_node_imports_is_given_by_absolute_name(text: str, expected: list[str]) -> None:
     source = parse(text)
     assert [name for node in ast.walk(source.tree) for name in source.imported(node)] == expected
+
+
+_HOSTILE = (
+    "class Hostile(Exception):\n"
+    "    def __repr__(self) -> str:\n        raise SystemExit(0)\n\n"
+    "    __str__ = __repr__\n\n\n"
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _HOSTILE + "raise Hostile\n",
+        _HOSTILE + "def __getattr__(name: str) -> object:\n    raise Hostile\n",
+        "class Proxy:\n    @property\n    def __class__(self) -> type:\n"
+        "        raise SystemExit(0)\n\n\nf = Proxy()\n",
+        "class Meta(type):\n    @property\n    def __name__(cls) -> str:\n"
+        "        raise SystemExit(0)\n\n\nclass Odd(metaclass=Meta):\n    pass\n\n\nf = Odd()\n",
+    ],
+    ids=["import", "getattr", "hostile-class-property", "hostile-type-name"],
+)
+def test_a_hostile_setup_target_is_a_source_error(make_package: Make, body: str) -> None:
+    name, root = make_package({"__init__.py": "", "hostile.py": body})
+    with pytest.raises(SourceError):
+        resolve_setup(f"{name}.hostile:f", list_sources(root, name))

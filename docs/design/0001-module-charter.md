@@ -496,3 +496,7 @@ merits, and nothing said what an addition had to be.
 | 2026-12-03 | Clause 5: a declared OpenTelemetry SDK or exporter, extras included, is a finding, not only an imported one. |
 | 2026-12-03 | Clause 8: a declared requirement with no marker must be installed where the suite runs. |
 | 2026-12-03 | Clause 8: the cycle check ignores a dependency edge gated by an extra, unless the requirement before it asks for that extra. |
+| 2026-12-03 | Clause 3: a version with a PEP 440 epoch (`1!1.0.0`) fails: SemVer has none. |
+| 2026-12-03 | Clause 3: a static `[project] version` must equal the installed distribution's, spellings normalised as PEP 440 does but the release not padded (`1.0` isn't `1.0.0`). |
+| 2026-12-03 | Clause 6: the base is exported under its own class name, and that name is bound to the class. An alias doesn't export it. |
+| 2026-12-03 | Clause 6: a module the suite can't import fails it, as its errors can't be checked. |

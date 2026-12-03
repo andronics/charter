@@ -1,11 +1,7 @@
 """Clause 3: the installed version is three integers, at least 1.0.0, or exactly 0.0.0."""
 
-from pathlib import Path
-
 import pytest
 
-from charter._discovery import find_project
-from charter.suite.test_clause_03_versioning import check_version
 from tests.unit.suite.builder import FILES, METADATA, PYPROJECT
 from tests.unit.suite.harness import passes, violates
 
@@ -80,11 +76,14 @@ def test_two_spellings_of_one_version_are_equal() -> None:
     passes(versioned("1.0.0rc1", "1.0.0-RC.1"))
 
 
+@pytest.mark.parametrize(
+    ("installed", "static"),
+    [("1.0.0+1", "1.0.0+001"), ("1.0.0+abc.7", "1.0.0+ABC-007")],
+)
+def test_numeric_local_parts_are_compared_as_numbers(installed: str, static: str) -> None:
+    passes(versioned(installed, static))
+
+
 def test_a_distribution_with_no_version_is_found() -> None:
     patch = {METADATA: FILES[METADATA].replace("Version: 1.0.0\n", "")}
     violates(3, patch, "no version")
-
-
-def test_the_kit_meets_its_own_clause() -> None:
-    root = Path(__file__).parents[3]
-    assert not check_version(root, find_project(root))

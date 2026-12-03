@@ -4,26 +4,36 @@ Every module of the package is imported, except `__main__` and the suites the mo
 itself, and its classes are collected through class bodies and base classes. Exception classes
 (`BaseException` included, warnings not) must derive from one base, listed in the package's
 `__all__` under its own name, and each one's `category`, read from the class, must be one of five
-strings. A class statement inside a function whose base is one of those errors or a builtin
-exception fails too, as no import would find it. A module that can't be imported fails.
+strings. A module that can't be imported fails.
+
+What no import would find is read from the source. A `__main__`'s exception classes must derive
+from the module's base and have a category. A class statement inside a function whose base is any
+exception class fails; naming that base may import the module it comes from, or ask a lazy one.
 
 Classes are read through `type`'s own `__mro__` and `__dict__`, so no metaclass or descriptor of
 the module's runs. Not seen: a class built by a call (`type(...)`) and kept in a function or a
-container, one whose `__module__` names another package, and a function's class whose base is held
-in a local variable. That no instance overrides its class's category, that no exception the module
-doesn't define escapes it and that no message holds a secret are left to review.
+container, one whose `__module__` names another package, and a class in a function or `__main__`
+whose base is held in a variable the suite can't follow or can't be imported. That no instance
+overrides its class's category, that no exception the module doesn't define escapes it and that no
+message holds a secret are left to review.
 """
 
 import ast
 import builtins
 import importlib
 import sys
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from types import ModuleType
 
 from charter._discovery import Project
-from charter.suite._source import Finding, SourceFile, project_sources
+from charter.suite._source import (
+    Finding,
+    SourceFile,
+    describe,
+    project_sources,
+    type_name,
+)
 
 CATEGORIES = ("invalid", "not_found", "conflict", "unavailable", "failed")
 
@@ -42,16 +52,43 @@ class _Error:
     source: SourceFile
 
     def finding(self, message: str) -> Finding:
-        name = _name_of(self.cls)
-        line = next(
-            (
-                node.lineno
-                for node in ast.walk(self.source.tree)
-                if isinstance(node, ast.ClassDef) and node.name == name
-            ),
-            1,  # built by a call
-        )
-        return Finding(self.source.path, line, 6, message)
+        qualname = _qualname_of(self.cls)
+        # The last of a name's definitions; 1 for a class built by a call.
+        lines = [node.lineno for name, node in _classes(self.source.tree) if name == qualname]
+        return Finding(self.source.path, max(lines, default=1), 6, message)
+
+
+@dataclass(frozen=True)
+class _Written:
+    """An exception or warning class statement in a `__main__`, which is never imported."""
+
+    warning: bool
+    has_category: bool = False
+    problem: str | None = None
+
+
+@dataclass
+class _Main:
+    """What a `__main__`'s names stand for, read from its source."""
+
+    namespace: dict[str, object] = field(default_factory=dict)  # aliases of classes elsewhere
+    classes: dict[str, _Written] = field(default_factory=dict)  # by qualified name, and aliases
+
+
+def _is_main(module: str) -> bool:
+    return "__main__" in module.split(".")
+
+
+def _classes(node: ast.AST, prefix: str = "") -> Iterator[tuple[str, ast.ClassDef]]:
+    """Every class statement under `node`, in order, by the `__qualname__` it would have."""
+    for child in ast.iter_child_nodes(node):
+        inner = prefix
+        if isinstance(child, ast.ClassDef):
+            yield f"{prefix}{child.name}", child
+            inner = f"{prefix}{child.name}."
+        elif isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+            inner = f"{prefix}{child.name}.<locals>."
+        yield from _classes(child, inner)
 
 
 def within(name: str, package: str) -> bool:
@@ -95,22 +132,12 @@ def _module_of(cls: type) -> str:
     return _text(_class_dict(cls).get("__module__")) or ""
 
 
-def _name_of(cls: type) -> str:
-    return _text(_of_type(cls, "__name__")) or "?"
+def _qualname_of(cls: type) -> str:
+    return _text(_of_type(cls, "__qualname__")) or "?"
 
 
 def _qualified(cls: type) -> str:
-    return f"{_module_of(cls)}.{_text(_of_type(cls, '__qualname__'))}"
-
-
-def _describe(error: BaseException) -> str:
-    name = _name_of(type(error))
-    try:
-        return f"{name}: {error}"
-    except KeyboardInterrupt:
-        raise
-    except BaseException:  # the module's own __str__
-        return name
+    return f"{_module_of(cls)}.{_qualname_of(cls)}"
 
 
 def _namespace(module: object) -> dict[str, object]:
@@ -124,7 +151,7 @@ def _import_all(sources: Sequence[SourceFile]) -> tuple[dict[str, _Module], list
     findings = []
     # By the source model, not pkgutil, which misses a directory without __init__.py.
     for source in sources:
-        if "__main__" in source.module.split("."):
+        if _is_main(source.module):
             continue  # read, never imported: it runs the program
         failed = "cannot be imported"
         try:
@@ -134,7 +161,7 @@ def _import_all(sources: Sequence[SourceFile]) -> tuple[dict[str, _Module], list
         except KeyboardInterrupt:
             raise
         except BaseException as error:  # sys.exit, a skip or pytest.exit would hide the module
-            message = f"{failed}, so its errors aren't checked: {_describe(error)}"
+            message = f"{failed}, so its errors aren't checked: {describe(error)}"
             findings.append(Finding(source.path, 1, 6, message))
     return modules, findings
 
@@ -166,7 +193,7 @@ def _defined_errors(
 
 def _exported(base: type, package: str, namespace: Mapping[str, object]) -> bool:
     """Whether `__all__` lists the base's own name, and that name is the base itself."""
-    name = _name_of(base)
+    name = type_name(base)
     try:
         entries: Iterable[object] = namespace.get("__all__", ())  # type: ignore[assignment]  # a non-iterable raises, below
         if not any(_text(entry) == name for entry in entries):
@@ -206,7 +233,7 @@ def _check_base(
     return [
         base.finding(
             f"the base exception `{_qualified(base.cls)}` isn't exported: list"
-            f" {_name_of(base.cls)!r} in {package}.__all__, bound to that class"
+            f" {type_name(base.cls)!r} in {package}.__all__, bound to that class"
         )
     ]
 
@@ -222,7 +249,7 @@ def _category_problem(cls: type) -> str | None:
     value = namespace["category"]
     text = _text(value)
     if text is None:
-        return f"category is a {_name_of(type(value))}, not a string on the class"
+        return f"category is a {type_name(type(value))}, not a string on the class"
     return None if text in CATEGORIES else f"category is {text!r}"
 
 
@@ -234,24 +261,46 @@ def _check_categories(errors: Mapping[int, _Error]) -> list[Finding]:
     ]
 
 
-def _resolve(name: str, namespace: Mapping[str, object]) -> object:
-    """What a dotted name stands for, from `namespace`, else an imported module; or None."""
+def _import(name: str, skip: Sequence[str]) -> object:
+    """The module `name`, or None: never a `__main__`, nor one of the suites in `skip`."""
+    if _is_main(name) or any(within(name, suite) for suite in skip):
+        return None
+    try:
+        return importlib.import_module(name)
+    except KeyboardInterrupt:
+        raise
+    except BaseException:  # not there, or the module's own code on import
+        return None
+
+
+def _member(value: object, name: str) -> object:
+    """A class's attribute from its dictionaries; of anything else, a guarded getattr."""
+    if _is_class(value):
+        assert isinstance(value, type)
+        return next((_class_dict(c)[name] for c in _mro(value) if name in _class_dict(c)), None)
+    try:
+        # A package may provide it lazily, through __getattr__.
+        return getattr(value, name, None)
+    except KeyboardInterrupt:
+        raise
+    except BaseException:
+        return None
+
+
+def _resolve(name: str, namespace: Mapping[str, object], skip: Sequence[str]) -> object:
+    """What a dotted name stands for, from `namespace`, else by import; or None."""
     first, *rest = name.split(".")
     if first in namespace:
         value = namespace[first]
     else:
-        value = sys.modules.get(first, vars(builtins).get(first))
+        value = _import(first, skip) if rest else vars(builtins).get(first)
+    path = first
     for part in rest:
-        if _is_class(value):
-            assert isinstance(value, type)
-            value = next(
-                (_class_dict(c)[part] for c in _mro(value) if part in _class_dict(c)), None
-            )
-        elif issubclass(type(value), ModuleType):
-            # The module type's own dictionary: a subclass's __dict__ property isn't run.
-            value = vars(ModuleType)["__dict__"].__get__(value).get(part)
-        else:
-            return None
+        path = f"{path}.{part}"
+        found = _member(value, part)
+        if found is None and not _is_class(value):
+            found = _import(path, skip)  # a submodule nothing has imported yet
+        value = found
     return value
 
 
@@ -264,58 +313,178 @@ def _dotted(node: ast.expr) -> str | None:
     return None
 
 
+def _objects(
+    source: SourceFile, node: ast.expr, namespace: Mapping[str, object], skip: Sequence[str]
+) -> list[object]:
+    """What an expression naming something may stand for."""
+    names = source.qualified_names(node)
+    if names:
+        # An import's target, or a name bound nowhere: a builtin, or from `import *`.
+        return [_resolve(name, {} if "." in name else namespace, skip) for name in names]
+    # Bound here without an import: only what `namespace` holds. A function's own local is unknown.
+    written = _dotted(node)
+    if written is None or source.is_local(node) or written.split(".")[0] not in namespace:
+        return []
+    return [_resolve(written, namespace, skip)]
+
+
 def _base_classes(
-    source: SourceFile, node: ast.expr, namespace: Mapping[str, object]
+    source: SourceFile, node: ast.expr, namespace: Mapping[str, object], skip: Sequence[str]
 ) -> list[type]:
     """The classes a class statement's base may be."""
     if isinstance(node, ast.Subscript):  # Base[int]
         node = node.value
-    names = source.qualified_names(node)
-    if names:
-        # An import's target, or a name bound nowhere: a builtin, or from `import *`.
-        found = [_resolve(name, {} if "." in name else namespace) for name in names]
-    else:
-        # Bound here without an import. A function's own local stays unknown.
-        written = _dotted(node)
-        if written is None or source.is_local(node):
-            return []
-        found = [_resolve(written, namespace)]
+    found = _objects(source, node, namespace, skip)
     return [value for value in found if _is_class(value) and isinstance(value, type)]
 
 
-def _classes_in_functions(tree: ast.Module) -> list[ast.ClassDef]:
-    found = {
-        node
-        for function in ast.walk(tree)
-        if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef)
-        for statement in function.body
-        for node in ast.walk(statement)
-        if isinstance(node, ast.ClassDef)
-    }
-    return sorted(found, key=lambda node: node.lineno)
+def _written_base(
+    source: SourceFile, node: ast.expr, main: _Main, prefix: str = ""
+) -> _Written | None:
+    """The `__main__`'s own class a base names, if it is one."""
+    if isinstance(node, ast.Subscript):
+        node = node.value
+    written = _dotted(node)
+    if written is None or source.qualified_names(node) or source.is_local(node):
+        return None
+    return main.classes.get(f"{prefix}{written}") or main.classes.get(written)
+
+
+def _outside_functions(node: ast.AST, prefix: str = "") -> Iterator[tuple[str, ast.stmt]]:
+    """Each statement that runs on import, in order, with the class it is in as a prefix."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        if isinstance(child, ast.stmt):
+            yield prefix, child
+        inner = f"{prefix}{child.name}." if isinstance(child, ast.ClassDef) else prefix
+        yield from _outside_functions(child, inner)
+
+
+def _category_binding(node: ast.ClassDef) -> ast.AST | None:
+    """What the class body last binds `category` to: a value, or a def."""
+    bound: ast.AST | None = None
+    pending: list[ast.AST] = list(node.body)
+    while pending:
+        statement = pending.pop(0)
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            if statement.name == "category":
+                bound = statement
+            continue
+        targets: list[ast.expr] = []
+        if isinstance(statement, ast.Assign):
+            targets = statement.targets
+        elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
+            targets = [statement.target]
+        if any(isinstance(t, ast.Name) and t.id == "category" for t in targets):
+            assert isinstance(statement, ast.Assign | ast.AnnAssign)
+            bound = statement.value
+        else:  # under `if`, `try` or `match`
+            pending[:0] = [
+                child
+                for child in ast.iter_child_nodes(statement)
+                if isinstance(child, ast.stmt | ast.excepthandler | ast.match_case)
+            ]
+    return bound
+
+
+def _written_category(
+    source: SourceFile, node: ast.ClassDef, main: _Main, prefix: str, skip: Sequence[str]
+) -> tuple[bool, str | None]:
+    """Whether the class has a `category`, its own or inherited, and what is wrong with it."""
+    bound = _category_binding(node)
+    if bound is not None:
+        if isinstance(bound, ast.Constant):
+            values: list[object] = [bound.value]
+        elif isinstance(bound, ast.Name | ast.Attribute):
+            values = _objects(source, bound, main.namespace, skip)
+        else:
+            values = []
+        texts = [text for value in values if (text := _text(value)) is not None]
+        if not texts:
+            return True, "category can't be read from __main__: write the string"
+        wrong = [text for text in texts if text not in CATEGORIES]
+        return True, f"category is {wrong[0]!r}" if wrong else None
+    for base in node.bases:
+        written = _written_base(source, base, main, prefix)
+        if written is not None:
+            if written.has_category:
+                return True, written.problem
+            continue
+        for cls in _base_classes(source, base, main.namespace, skip):
+            if any("category" in _class_dict(each) for each in _mro(cls)):
+                return True, _category_problem(cls)
+    return False, "has no category"
+
+
+def _read_main(
+    source: SourceFile, errors: Mapping[int, _Error], skip: Sequence[str]
+) -> tuple[_Main, list[Finding]]:
+    """A `__main__`'s exception classes, checked from its source: importing it runs the program."""
+    main = _Main()
+    findings: list[Finding] = []
+    for prefix, node in _outside_functions(source.tree):
+        if isinstance(node, ast.Assign) and not prefix:
+            # `Alias = Base`, so that a class under the alias is still seen.
+            written = _written_base(source, node.value, main)
+            classes = _base_classes(source, node.value, main.namespace, skip)
+            for target in node.targets:
+                if isinstance(target, ast.Name) and written is not None:
+                    main.classes[target.id] = written
+                elif isinstance(target, ast.Name) and classes:
+                    main.namespace[target.id] = classes[0]
+        if not isinstance(node, ast.ClassDef):
+            continue
+        qualname = f"{prefix}{node.name}"
+        local = [w for b in node.bases if (w := _written_base(source, b, main, prefix))]
+        others = [c for b in node.bases for c in _base_classes(source, b, main.namespace, skip)]
+        if any(w.warning for w in local) or any(_inherits(c, Warning) for c in others):
+            main.classes[qualname] = _Written(warning=True)
+            continue
+        if not local and not any(_is_error(c) for c in others):
+            continue
+        has_category, problem = _written_category(source, node, main, prefix, skip)
+        main.classes[qualname] = _Written(False, has_category, problem)
+        # Under a class of this file: that one is reported, if it is outside the module's base.
+        if not local and not any(id(e) in errors for c in others for e in _mro(c)):
+            message = (
+                f"`{qualname}` in __main__ doesn't derive from the module's base exception, and"
+                " can't be exported as one: derive it from the base"
+            )
+            findings.append(Finding(source.path, node.lineno, 6, message))
+        if problem:
+            message = f"`{qualname}` in __main__ {problem}: one of {', '.join(CATEGORIES)}"
+            findings.append(Finding(source.path, node.lineno, 6, message))
+    return main, findings
 
 
 def _check_functions(
-    sources: Sequence[SourceFile], errors: Mapping[int, _Error], modules: Mapping[str, _Module]
+    sources: Sequence[SourceFile],
+    modules: Mapping[str, _Module],
+    mains: Mapping[str, _Main],
+    skip: Sequence[str],
 ) -> list[Finding]:
     """Every class statement inside a function that makes an exception class."""
-    builtin = {id(v) for v in vars(builtins).values() if isinstance(v, type) and _is_error(v)}
     findings = []
     for source in sources:
+        main = mains.get(source.module, _Main())
         module = modules.get(source.module)
-        namespace = module.namespace if module else {}
-        for node in _classes_in_functions(source.tree):
-            bases = [c for b in node.bases for c in _base_classes(source, b, namespace)]
-            if any(_inherits(c, Warning) for c in bases):
+        namespace = module.namespace if module else main.namespace
+        for qualname, node in _classes(source.tree):
+            if "<locals>" not in qualname:
                 continue
-            for base in bases:
-                if id(base) in errors or id(base) in builtin:
-                    message = (
-                        f"`class {node.name}` inside a function derives from"
-                        f" `{_name_of(base)}`: define exception classes outside functions"
-                    )
-                    findings.append(Finding(source.path, node.lineno, 6, message))
-                    break
+            local = [(b, w) for b in node.bases if (w := _written_base(source, b, main))]
+            others = [c for b in node.bases for c in _base_classes(source, b, namespace, skip)]
+            if any(w.warning for _, w in local) or any(_inherits(c, Warning) for c in others):
+                continue
+            names = [type_name(c) for c in others if _is_error(c)]
+            names += [name for b, _ in local if (name := _dotted(b))]
+            if names:
+                message = (
+                    f"`class {node.name}` inside a function derives from `{names[0]}`: define"
+                    " exception classes outside functions"
+                )
+                findings.append(Finding(source.path, node.lineno, 6, message))
     return findings
 
 
@@ -323,13 +492,19 @@ def check_errors(
     package: str, own_suites: Iterable[str], sources: Sequence[SourceFile]
 ) -> list[Finding]:
     """Modules that can't be imported, then every exception class that breaks the clause."""
+    skip = tuple(own_suites)
     modules, findings = _import_all(sources)
-    errors = _defined_errors(package, tuple(own_suites), modules)
+    errors = _defined_errors(package, skip, modules)
+    mains: dict[str, _Main] = {}
+    for source in sources:
+        if _is_main(source.module):
+            mains[source.module], found = _read_main(source, errors, skip)
+            findings += found
     return [
         *findings,
         *_check_base(package, errors, modules),
         *_check_categories(errors),
-        *_check_functions(sources, errors, modules),
+        *_check_functions(sources, modules, mains, skip),
     ]
 
 
