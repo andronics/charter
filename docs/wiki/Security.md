@@ -13,7 +13,8 @@ The kit isn't a sandbox: run it only on a project and dependencies you would run
 - **Suites** come from installed distributions that name them in `charter.suites`. Finding one imports its
   parent package, so that package's code runs. Two distributions offering one identifier is an error, not a
   choice.
-- **The claimant's package** is located without being imported.
+- **The claimant's package** is located without being imported, with one exception: for a definer claiming
+  its own suite, that package is the suite's parent, so discovery imports it and its code runs.
 
 ## Secrets
 
