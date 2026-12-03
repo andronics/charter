@@ -24,7 +24,7 @@ How charter works inside: for contributors, reviewers and AI assistants. User-fa
 | `charter/suite/` | `charter-v1`'s suite: no tests in it yet |
 | `charter/suite/_source.py` | The source model charter-v1's checks share: findings, the package's files, import aliases, `TYPE_CHECKING` blocks, setup functions |
 
-The suite reads the claimant's source and never imports it, except the modules its manifest's `setup` entries name. Files are listed with `rglob`, not `pkgutil`, so a directory without `__init__.py` and `__main__.py` are checked too, and the claimant's own suite subpackages are left out. Names resolve per scope through the file's imports (`import os as o` makes `o.environ` read as `os.environ`). A setup function is exempt only in its body: its decorators and default arguments run at import, so they're checked like any other code.
+The suite reads the claimant's source and never imports it, except the modules its manifest's `setup` entries name. Files are listed by walking the package with `os.scandir`, following directory symlinks and visiting each real directory once, not with `pkgutil`, so a directory without `__init__.py` and `__main__.py` are checked too, and the claimant's own suite subpackages are left out. Names resolve per scope through the file's imports (`import os as o` makes `o.environ` read as `os.environ`). A setup function is exempt only in its body: its decorators and default arguments run at import, so they're checked like any other code.
 
 ## Data flow
 
@@ -40,10 +40,14 @@ The suite reads the claimant's source and never imports it, except the modules i
    standard library name. Found here only with a `charter-vN` claim; otherwise by the `project` fixture, if a
    suite asks.
 5. **Fixtures:** `tests/charter_fixtures.py`, if present, is imported from its path under a private module
-   name, with the root appended to `sys.path` for the run. It is refused if it defines a hook (`pytest_*` or
+   name. Before any claimant or definer code is imported (step 3 on), the working directory, which
+   `python -m` puts first, is taken off `sys.path` and the root appended; both are restored after. It is
+   refused if it defines a hook (`pytest_*` or
    `@pytest.hookimpl`), an autouse fixture or one of the four reserved names; a fixture pytest's own plugins
    provide is refused at session start, the first point those plugins are all known.
-6. **pytest**, in-process, once: the suites' directories as arguments, `-c charter/pytest.ini`, `--rootdir`
+6. **pytest**, in-process, once: the suites' directories as arguments, relative to the working directory
+   (pytest reads `[` and `::` in one as a test selection; one that still has them is refused),
+   `-c charter/pytest.ini`, `--rootdir`
    the claimant (relative to the working directory, as pytest expands `$NAME` in it), `--noconftest`,
    `--confcutdir` the claimant (so pytest doesn't list every directory from `/` down to a suite),
    `--disable-plugin-autoload` and `-p no:cacheprovider`, with `PYTEST_ADDOPTS` and `PYTEST_PLUGINS` removed
@@ -52,8 +56,9 @@ The suite reads the claimant's source and never imports it, except the modules i
    Python running with `-O` is refused before any of this: it strips every `assert`.
 7. **Verdict:** the tally records each collected test, by its file's place and node id (two suites outside
    the root can share a node id), against the suite whose directory holds it, the file's own symlink not
-   followed; every non-passing collection or test report; every deselection; every `pytest.exit()`; and every
-   passing call. The run passes only with pytest's exit code 0, no such report, no empty suite and a passing
+   followed; every non-passing collection or test report; every test module or `Test*` class that yields no
+   test, and every pytest collection warning; every deselection; every `pytest.exit()`; every plugin
+   registered while tests run; and every passing call. The run passes only with pytest's exit code 0, no such report, no empty suite and a passing
    call for every collected test. Each reason names its suite.
 
 Every failure is a `CharterError`, whose category gives the exit code; nothing is retried or cached. The

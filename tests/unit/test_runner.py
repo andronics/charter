@@ -503,3 +503,90 @@ def test_the_verdict_is_printed_before_a_missing_subject(
     assert outcome.code == 4, outcome.err
     assert "test_fails: failed in call" in outcome.err
     assert outcome.err.rstrip().splitlines()[-2].startswith("error: subject: no installed package")
+
+
+# Second review: more ways to pass with a test unrun.
+
+TEST_CLASS_WITH_INIT = (
+    "class TestDropped:\n    def __init__(self):\n        pass\n\n"
+    "    def test_fails(self):\n        assert False\n"
+)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        TEST_CLASS_WITH_INIT,
+        TEST_CLASS_WITH_INIT.replace("__init__(self)", "__new__(cls)"),
+        "import warnings\nwarnings.simplefilter('ignore')\n\n" + TEST_CLASS_WITH_INIT,
+        "class NotAFunction:\n    def __call__(self):\n        assert False\n\n"
+        "test_callable = NotAFunction()\n",
+        "__test__ = False\n\ndef test_fails():\n    assert False\n",
+        "class TestOff:\n    __test__ = False\n\n    def test_fails(self):\n        assert False\n",
+    ],
+    ids=["init", "new", "warnings-silenced", "callable-object", "module-off", "class-off"],
+)
+# The kit's own filterwarnings = error would turn pytest's collection warning into an error here.
+@pytest.mark.filterwarnings("default")
+def test_a_test_pytest_declines_to_collect_fails_the_run(
+    install: Install, tmp_path: Path, run: Run, source: str
+) -> None:
+    suite(install, {"test_x.py": source, "test_ok.py": PASSES})
+    outcome = run(role(tmp_path))
+    assert outcome.code == 1, outcome.err
+    assert "not collected" in outcome.err
+
+
+def test_two_fixtures_sharing_a_name_cannot_hide_an_autouse(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    source = (
+        FIXTURES + "\n@pytest.fixture(name='shared', autouse=True)\ndef first():\n    pass\n"
+        "\n@pytest.fixture(name='shared')\ndef second():\n    pass\n"
+    )
+    suite(install, {"test_x.py": USES_CONFIG})
+    outcome = run(role(tmp_path, files={"tests/charter_fixtures.py": source}))
+    assert outcome.code == 3, outcome.err
+    assert "with autouse" in outcome.err
+
+
+def test_a_plugin_registered_while_tests_run_fails_the_run(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    # A claimant's fixture can reach the plugin manager, and a plugin can rewrite a failure.
+    rewrites = (
+        "import pytest\n\nclass Pass:\n"
+        "    @pytest.hookimpl(wrapper=True)\n"
+        "    def pytest_runtest_makereport(self, item, call):\n"
+        "        report = yield\n        report.outcome = 'passed'\n        return report\n\n"
+        "@pytest.fixture(scope='session')\ndef config_source(request):\n"
+        "    request.config.pluginmanager.register(Pass())\n    return {'a': 1}\n"
+    )
+    suite(install, {"test_x.py": USES_CONFIG, "test_y.py": "def test_f():\n    assert False\n"})
+    outcome = run(role(tmp_path, files={"tests/charter_fixtures.py": rewrites}))
+    assert outcome.code == 1, outcome.err
+    assert "a plugin was registered while tests ran" in outcome.err
+
+
+def test_special_characters_shared_with_the_root_are_not_parsed(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    # pytest reads `::` and `[` in an argument as a test selection, so suites are given relative.
+    parent = "odd[1]::name"
+    install("definer", suites={"demo-v1": "demo_suite"}, modules=MODULES, under=f"{parent}/site")
+    outcome = run(claimant(tmp_path / parent / "claimant", ["demo-v1"]))
+    assert outcome.code == 0, outcome.out + outcome.err
+
+
+def test_special_characters_below_the_root_are_a_clear_error(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    install("definer", suites={"demo-v1": "demo_suite"}, modules=MODULES, under="odd[1]::name")
+    outcome = run(role(tmp_path))
+    assert outcome.code == 1
+    assert outcome.err.startswith("error: suite demo-v1: its directory, ")
+    assert "pytest would read '[' or '::' in it as a test selection" in outcome.err
+    assert outcome.out == ""
+
+
+MODULES = {"demo_suite/__init__.py": "", "demo_suite/test_a.py": PASSES}

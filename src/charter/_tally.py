@@ -6,6 +6,7 @@ the session, so every report is counted.
 """
 
 import os
+import warnings
 from collections.abc import Generator
 from pathlib import Path
 
@@ -26,6 +27,7 @@ class Tally:
         self.passed: set[Key] = set()
         self.problems: list[str] = []
         self.interrupted = False
+        self.running = False
 
     def owners_of(self, path: Path) -> list[str]:
         """The suites whose directory holds `path`, its own symlink not followed."""
@@ -57,7 +59,45 @@ class Tally:
         if report.outcome != "passed":
             label = self._label(self.owners_of(collector.path), report.nodeid or "session")
             self.problems.append(f"{label}: {report.outcome} while collecting")
+        elif isinstance(collector, pytest.Module | pytest.Class) and not report.result:
+            # pytest drops a Test* class with __init__ or __new__, and a module or class with
+            # `__test__ = False`, with at most a warning, which a suite can silence.
+            label = self._label(self.owners_of(collector.path), report.nodeid)
+            self.problems.append(f"{label}: not collected: it holds no test pytest will run")
         return report
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_pycollect_makeitem(
+        self, collector: pytest.Module | pytest.Class, name: str, obj: object
+    ) -> Generator[None, object, object]:
+        result = yield
+        # pytest drops a Test* class with __init__ or __new__, or a test_* callable that isn't a
+        # function, with only a warning, which a suite's own warnings filter can silence.
+        if not result and (collector.istestclass(obj, name) or collector.istestfunction(obj, name)):
+            label = self._label(self.owners_of(collector.path), f"{collector.nodeid}::{name}")
+            self.problems.append(f"{label}: not collected (see pytest's collection warning)")
+        return result
+
+    def pytest_warning_recorded(
+        self, warning_message: warnings.WarningMessage, when: str, nodeid: str
+    ) -> None:
+        if when == "collect" and issubclass(
+            warning_message.category, pytest.PytestCollectionWarning
+        ):
+            self.problems.append(
+                f"{nodeid or 'collection'}: not collected: {warning_message.message}"
+            )
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtestloop(self, session: pytest.Session) -> None:
+        self.running = True
+
+    def pytest_plugin_registered(self, plugin: object, manager: pytest.PytestPluginManager) -> None:
+        # A claimant's fixture can reach the plugin manager, and a plugin's hook could turn a fail
+        # into a pass before this tally sees the report. pytest registers none while tests run.
+        if self.running:
+            name = manager.get_name(plugin) or type(plugin).__name__
+            self.problems.append(f"pytest: a plugin was registered while tests ran: {name}")
 
     def pytest_collection_finish(self, session: pytest.Session) -> None:
         for item in session.items:

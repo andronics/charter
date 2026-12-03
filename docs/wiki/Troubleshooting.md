@@ -95,14 +95,15 @@ The kit's own schema uses something its interpreter doesn't implement. This is a
 ### "tests/charter_fixtures.py: importing it: ..."
 
 Exit 1. The fixtures module raised, exited or skipped when imported. The message ends with its error. To see
-the traceback, import it as the kit does, from its path with the project root on `sys.path`; from the root:
+the traceback, import it as the kit does: from its path, with the working directory taken off `sys.path` and
+the project root put last. From the root:
 
 ```sh
-uv run python -c "import importlib.util as u, sys; s = u.spec_from_file_location('m', 'tests/charter_fixtures.py'); m = u.module_from_spec(s); sys.modules['m'] = m; s.loader.exec_module(m)"
+uv run python -c "import importlib.util as u, os, sys; sys.path[:] = [p for p in sys.path if p] + [os.getcwd()]; s = u.spec_from_file_location('m', 'tests/charter_fixtures.py'); m = u.module_from_spec(s); sys.modules['m'] = m; s.loader.exec_module(m)"
 ```
 
-`python tests/charter_fixtures.py` differs: it puts `tests/` on `sys.path` instead of the root, so an import
-of a sibling module works there and fails in the kit.
+`python tests/charter_fixtures.py` differs: it puts `tests/` first on `sys.path`, so an import of a sibling
+module works there and fails in the kit, and a directory in `tests/` would stand in for an installed package.
 
 ### "tests/charter_fixtures.py: defines '...' with autouse: a role fixture runs only where asked for"
 
@@ -161,8 +162,26 @@ the suite brought.
 
 ### "NAME: collected nothing"
 
-A claimed suite has no tests, or its test files don't match `test_*.py`. Report it to the definer. Every
-subdirectory of a suite is searched, `build/`, `dist/` and dot-directories included.
+A claimed suite has no tests, or its test files match neither `test_*.py` nor `*_test.py`. Report it to the
+definer. Every subdirectory of a suite is searched, `build/`, `dist/` and dot-directories included.
+
+### "NODE: not collected: it holds no test pytest will run" or "...: not collected: ..."
+
+A test module or `Test*` class yielded no test: the class has an `__init__` or `__new__`, the module or class
+sets `__test__ = False`, or a `test_*` name is a callable that isn't a function. pytest only warns, and a
+suite's warning filter can hide that, so the kit fails it. The second form is pytest's collection warning
+itself. Report it to the definer.
+
+### "pytest: a plugin was registered while tests ran: ..."
+
+Something, such as a fixture in `tests/charter_fixtures.py`, registered a pytest plugin during the run. A
+plugin's hook could turn a failing report into a pass, so the run fails. Fixtures may not register plugins.
+
+### "suite NAME: its directory, ..., can't be given to pytest: ..."
+
+Exit 1. pytest reads `[` and `::` in a path argument as a test selection. The kit passes each suite's directory
+relative to the working directory, so these characters in a directory the suite shares with the project
+root are fine; in the rest of the path they are not. Install the environment under a path without them.
 
 ### "NODE: no passing call"
 

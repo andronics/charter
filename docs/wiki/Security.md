@@ -18,9 +18,15 @@ The kit isn't a sandbox: run it only on a project and dependencies you would run
   `subject` fixture imports it when a suite asks.
 - **`tests/charter_fixtures.py`** is executed: it is the claimant's code. It may define fixtures a suite asks
   for by name only, so that no hook, autouse fixture or replacement of a pytest fixture of the claimant's can
-  drop, rewrite or weaken a failing test; that check reads the module's names and is not a sandbox. The
-  project root is appended to `sys.path` for the run, so a module there can be imported, but an installed
-  package of the same name still wins.
+  drop, rewrite or weaken a failing test; that check reads the module's names and is not a sandbox. A
+  plugin registered while tests run fails the run.
+- **`sys.path`:** `python -m` puts the working directory first, ahead of every installed package. The runner
+  takes it off before importing any claimant or definer code and appends the project root instead, so a
+  stray directory can't stand in for a suite, the subject or a helper, and an installed package wins over a
+  directory of the same name in the root. Both are restored after the run.
+- **Not a sandbox:** the claimant's package and fixtures module run in the runner's process. Code there
+  that patches the kit itself, or calls `os._exit(0)`, can still forge a pass; review them as you would
+  their tests.
 - **Assertions** must be on: Python with `-O` or `PYTHONOPTIMIZE` is refused, as it would pass every check.
 - **The claimant's pytest setup** isn't trusted with the verdict: its configuration, conftest files, plugins,
   `PYTEST_ADDOPTS` and `PYTEST_PLUGINS` are ignored. The runner removes those two variables from the process

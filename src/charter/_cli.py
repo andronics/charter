@@ -21,7 +21,7 @@ import charter
 from charter import _plugin
 from charter._discovery import find_project, find_suites
 from charter._errors import CharterError, InvalidError
-from charter._manifest import find_root, read_manifest
+from charter._manifest import Manifest, find_root, read_manifest
 from charter._plugin import RESERVED, Resolved, Run
 from charter._tally import Tally
 
@@ -107,27 +107,46 @@ def _run(cwd: Path) -> int:
         )
     root = find_root(cwd)
     manifest = read_manifest(root)
+    saved = list(sys.path)
+    # `python -m` puts the working directory first, ahead of every installed package, so a stray
+    # directory there would answer for a suite, the subject or a helper, and the verdict would
+    # depend on where the command ran. It goes; the root is appended instead, so that the fixtures
+    # module can import a helper beside it while an installed package still wins.
+    sys.path[:] = [entry for entry in sys.path if not _same_directory(entry, cwd)]
+    if str(root) not in sys.path:
+        sys.path.append(str(root))
+    try:
+        return _run_suites(root, manifest)
+    finally:
+        sys.path[:] = saved
+        sys.modules.pop(_FIXTURES_MODULE, None)
+
+
+def _same_directory(entry: str, directory: Path) -> bool:
+    # An empty entry, as `python -c` adds, is the working directory too.
+    return os.path.realpath(entry or os.curdir) == os.path.realpath(directory)
+
+
+def _run_suites(root: Path, manifest: Manifest) -> int:
     suites = find_suites(manifest.contracts)
+    arguments = pytest_args(suites, root)
+    for (name, path), argument in zip(suites.items(), arguments, strict=False):
+        if "::" in argument or "[" in argument:
+            raise CharterError(
+                f"suite {name}: its directory, {path}, can't be given to pytest: pytest would read"
+                " '[' or '::' in it as a test selection",
+                hint="install the environment under a path without '[' or '::'",
+            )
     # A role-only claimant needn't be an installable package: its project is found only if asked.
     claims_charter = any(_CHARTER_CLAIM.fullmatch(c) for c in manifest.contracts)
     run = Run(root=root, manifest=manifest, project=find_project(root) if claims_charter else None)
     tally = Tally(suites)
-    # The root, as `python -m` from it would have it, so the fixtures module's imports don't
-    # depend on the working directory. Appended: an installed package wins over a stray directory.
-    added = str(root) not in sys.path
-    if added:
-        sys.path.append(str(root))
-    try:
-        plugins: list[object] = [_plugin, Resolved(run), tally]
-        fixtures = _load_fixtures(root)
-        if fixtures:
-            plugins += [fixtures, _PytestNames(fixtures, run)]
-        with without_environment(PYTEST_ENVIRONMENT):
-            exit_code = int(pytest.main(pytest_args(suites, root, cwd), plugins=plugins))
-    finally:
-        sys.modules.pop(_FIXTURES_MODULE, None)
-        if added and str(root) in sys.path:
-            sys.path.remove(str(root))
+    plugins: list[object] = [_plugin, Resolved(run), tally]
+    fixtures = _load_fixtures(root)
+    if fixtures:
+        plugins += [fixtures, _PytestNames(fixtures, run)]
+    with without_environment(PYTEST_ENVIRONMENT):
+        exit_code = int(pytest.main(arguments, plugins=plugins))
     if tally.interrupted:
         raise KeyboardInterrupt
     if run.refusal is not None:
@@ -144,16 +163,22 @@ def _run(cwd: Path) -> int:
     return 0
 
 
-def pytest_args(suites: dict[str, Path], root: Path, cwd: Path | None = None) -> list[str]:
-    """The call that reads the kit's configuration and nothing of the claimant's (decision 10)."""
+def pytest_args(suites: dict[str, Path], root: Path) -> list[str]:
+    """The call that reads the kit's configuration and nothing of the claimant's (decision 10).
+
+    It starts with one argument per suite, in order.
+    """
+    here = Path.cwd()  # pytest resolves relative arguments against it
     return [
-        *(str(path) for path in suites.values()),  # directories, never --pyargs (V1, V2)
+        # Directories, never --pyargs (V1, V2). Relative, because pytest reads `::` and `[` in an
+        # argument as a test selection: whatever the suite shares with the root isn't seen.
+        *(os.path.relpath(path, here) for path in suites.values()),
         "-c",
         str(KIT_INI),  # the claimant's [tool.pytest.ini_options] is never read
         "--rootdir",
         # Node ids relative to the claimant. pytest expands $NAME in --rootdir, so it is given
         # relative to the working directory, below the root: only `..` parts, nothing to expand.
-        os.path.relpath(root, cwd or Path.cwd()),
+        os.path.relpath(root, here),
         "--noconftest",  # no conftest.py from anyone (V2, V4, N1)
         # Not for conftests (there are none): it stops pytest listing every directory from / down
         # to each suite, which costs most of a second where /tmp is large.
@@ -202,22 +227,21 @@ def _load_fixtures(root: Path) -> ModuleType | None:
     return module
 
 
-def _fixtures_in(module: ModuleType) -> dict[str, FixtureFunctionDefinition]:
-    """Each fixture `module` defines, by the name tests ask for."""
-    return {
-        value.name: value
-        for value in vars(module).values()
-        if isinstance(value, FixtureFunctionDefinition)
-    }
+def _fixtures_in(module: ModuleType) -> list[FixtureFunctionDefinition]:
+    """Every fixture `module` defines: two may share a name, and pytest registers both."""
+    return [
+        value for value in vars(module).values() if isinstance(value, FixtureFunctionDefinition)
+    ]
 
 
 def _check_fixtures(module: ModuleType, shown: str) -> None:
     """Fixtures a suite asks for, only: a hook or an autouse fixture would act on every test."""
-    for name, fixture in _fixtures_in(module).items():
+    for fixture in _fixtures_in(module):
         # Private, as the class is: pytest has no public way to read a fixture's autouse.
         if fixture._fixture_function_marker.autouse:
             raise InvalidError(
-                f"{shown}: defines {name!r} with autouse: a role fixture runs only where asked for",
+                f"{shown}: defines {fixture.name!r} with autouse: "
+                "a role fixture runs only where asked for",
                 hint="drop autouse=True; a suite asks for the fixtures it needs by name",
             )
     for attribute, value in vars(module).items():
@@ -248,7 +272,7 @@ class _PytestNames:
 
     def pytest_sessionstart(self, session: pytest.Session) -> None:
         provided = _provided_by_pytest(session.config, skip=(self.module, _plugin))
-        for name in sorted(_fixtures_in(self.module)):
+        for name in sorted({fixture.name for fixture in _fixtures_in(self.module)}):
             if name in provided:
                 self.run.refusal = InvalidError(
                     f"{FIXTURES.as_posix()}: defines {name!r}, a fixture pytest itself provides",
@@ -264,8 +288,9 @@ def _provided_by_pytest(config: pytest.Config, skip: tuple[object, ...]) -> set[
     for plugin in config.pluginmanager.get_plugins():
         if any(plugin is other for other in skip):
             continue
-        # A module defines fixtures at module level; an object, such as legacypath's, in its class.
-        namespace = vars(plugin) if isinstance(plugin, ModuleType) else vars(type(plugin))
+        # A module or a class defines fixtures in its own namespace, an instance in its class's:
+        # pytest 8.4.0 registers legacypath's tmpdir plugin as the class, later ones an instance.
+        namespace = vars(plugin) if isinstance(plugin, ModuleType | type) else vars(type(plugin))
         for value in namespace.values():
             fixture = value.__func__ if isinstance(value, staticmethod | classmethod) else value
             if isinstance(fixture, FixtureFunctionDefinition):

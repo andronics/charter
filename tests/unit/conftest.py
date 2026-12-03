@@ -77,9 +77,13 @@ def install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Install
         suites: Mapping[str, str] | None = None,
         modules: Mapping[str, str] | None = None,
         plugins: Mapping[str, str] | None = None,
+        under: str = "site",
     ) -> Path:
-        """`plugins` are pytest11 entry points, which pytest loads unless told not to."""
-        site = tmp_path / "site" / name
+        """`plugins` are pytest11 entry points, which pytest loads unless told not to.
+
+        `under` is the directory, below tmp_path, that holds each distribution's site directory.
+        """
+        site = tmp_path / under / name
         info = site / f"{name.replace('-', '_')}-1.0.0.dist-info"
         info.mkdir(parents=True)
         (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0.0\n")

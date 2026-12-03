@@ -1,8 +1,11 @@
 """The command line: flags, and an exit code for each category (decision 14)."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -106,3 +109,66 @@ def test_a_run_with_assertions_stripped_is_refused(tmp_path: Path) -> None:
     )
     assert done.returncode == 1
     assert done.stderr.startswith("error: python: assertions are off (-O or PYTHONOPTIMIZE)")
+
+
+@pytest.mark.parametrize("where", [".", "sub"])
+def test_a_directory_beside_the_command_never_stands_in_for_an_installed_suite(
+    install: Install, tmp_path: Path, where: str
+) -> None:
+    # python -m puts the working directory first on sys.path, ahead of every installed package.
+    site = install(
+        "definer",
+        suites={"demo-v1": "demo_suite"},
+        modules={
+            "demo_suite/__init__.py": "",
+            "demo_suite/test_a.py": "def test_a():\n    pass\n",
+        },
+    )
+    root = claimant(
+        tmp_path / "claimant",
+        ["demo-v1"],
+        files={
+            f"{where}/demo_suite/__init__.py": "",
+            f"{where}/demo_suite/test_a.py": "def test_a():\n    assert False, 'the stray'\n",
+        },
+    )
+    done = subprocess.run(
+        [sys.executable, "-m", "charter"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=root / where,
+        env={**os.environ, "PYTHONPATH": str(site), "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+class _Plugins:
+    def __init__(self, plugins: list[object]) -> None:
+        self.plugins = plugins
+
+    def get_plugins(self) -> list[object]:
+        return self.plugins
+
+
+class _LegacyAsAClass:
+    """As pytest 8.4.0 registers LegacyTmpdirPlugin: the class itself, not an instance."""
+
+    @staticmethod
+    @pytest.fixture
+    def tmpdir() -> None:
+        return None
+
+
+class _AsAnInstance:
+    @staticmethod
+    @pytest.fixture
+    def tmpdir_factory() -> None:
+        return None
+
+
+def test_fixtures_pytest_provides_are_found_on_classes_and_instances() -> None:
+    config = cast(
+        pytest.Config, SimpleNamespace(pluginmanager=_Plugins([_LegacyAsAClass, _AsAnInstance()]))
+    )
+    assert _cli._provided_by_pytest(config, skip=()) == {"tmpdir", "tmpdir_factory"}
