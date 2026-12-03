@@ -1,5 +1,7 @@
 """End to end: `python -m charter` runs the real charter-v1 suite against a built claimant."""
 
+import os
+import sys
 from pathlib import Path
 
 from tests.unit.conftest import Run
@@ -25,3 +27,15 @@ def test_a_violating_claimant_fails_with_each_finding(tmp_path: Path, run: Run) 
     assert "test_nothing_is_released_in_del_or_an_exit_hook: failed in call" in outcome.err
     assert "test_the_scope_record_exists: failed in call" in outcome.err
     assert "12 passed" in outcome.out
+
+
+def test_a_second_run_in_one_process_does_the_same(tmp_path: Path, run: Run) -> None:
+    # main is charter's setup function, and clause 7 wants one idempotent.
+    with built(tmp_path / "claimant") as root:
+        first = run(root)
+        after_first = (list(sys.path), dict(os.environ))
+        second = run(root)
+        assert (list(sys.path), dict(os.environ)) == after_first
+    assert (first.code, second.code) == (0, 0), second.out + second.err
+    assert "14 passed" in second.out
+    assert second.err == first.err

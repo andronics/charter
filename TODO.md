@@ -23,6 +23,8 @@ Progress on [0001](docs/design/0001-module-charter.md), in order:
   - [x] Clauses 3 and 6
   - [x] Clause 7, import half; clause 2, with the `charter-surface.json` format and `python -m charter.suite.surface`
   - [x] Adversarial findings in clauses 2 (annotations), 5 (other loggers) and 8 (kit as a requirement)
+  - [x] Self-check, the suite's test inventory and [the review checklist](docs/charter-v1-review.md)
+- [ ] At 1.0.0: add clause 3 to the self-check (`tests/unit/suite/test_self.py`)
 - [x] Replace every `<!-- guidance -->` comment in docs/wiki/ (a Release PR is blocked until then)
 - [ ] Rehearsal release 0.1.0 (maintainer)
 - [ ] First modules (secrets, settings), then 1.0.0 (maintainer)
@@ -37,6 +39,7 @@ Dependabot ignore hook for git pins, a spec-only overlay).
 - Helm chart: kustomize base + Flux overlays cover our clusters; a chart doubles the maintenance (design 0003).
 -->
 
+- charter's `main` taking the environment or working directory as a parameter: pytest reads the process's own, so another value would lose the run's isolation or not move the run ([0003](docs/design/0003-charter-scope.md)).
 - A shared base class or helper package that every module imports: every consumer would take its releases
   (CRP) ([0001](docs/design/0001-module-charter.md)).
 - A shared `errors` package with a category enum: secrets would gain a dependency, and a new category would

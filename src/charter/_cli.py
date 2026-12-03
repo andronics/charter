@@ -7,7 +7,7 @@ import inspect
 import os
 import re
 import sys
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, MutableMapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
@@ -83,7 +83,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SystemExit as done:  # --help or --version, already printed to stdout
         return done.code if isinstance(done.code, int) else 0
     try:
-        return _run(Path.cwd())
+        # The command is charter's setup function (clause 4): what the run reads of the
+        # process, it reads here and passes down.
+        return _run(Path.cwd(), os.environ)
     except KeyboardInterrupt:
         _report("charter: interrupted", None)
         return INTERRUPTED
@@ -99,7 +101,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
 
-def _run(cwd: Path) -> int:
+def _run(cwd: Path, environ: MutableMapping[str, str]) -> int:
     if sys.flags.optimize:
         # Every suite checks with assert, so each check would pass unrun.
         raise CharterError(
@@ -117,20 +119,23 @@ def _run(cwd: Path) -> int:
     if str(root) not in sys.path:
         sys.path.append(str(root))
     try:
-        return _run_suites(root, manifest)
+        return _run_suites(root, manifest, cwd, environ)
     finally:
         sys.path[:] = saved
         sys.modules.pop(_FIXTURES_MODULE, None)
 
 
 def _same_directory(entry: str, directory: Path) -> bool:
-    # An empty entry, as `python -c` adds, is the working directory too.
-    return os.path.realpath(entry or os.curdir) == os.path.realpath(directory)
+    # A relative entry, or the empty one `python -c` adds, is read against `directory`, which is
+    # the working directory wherever this is asked.
+    return os.path.realpath(os.path.join(directory, entry)) == os.path.realpath(directory)
 
 
-def _run_suites(root: Path, manifest: Manifest) -> int:
+def _run_suites(
+    root: Path, manifest: Manifest, cwd: Path, environ: MutableMapping[str, str]
+) -> int:
     suites = find_suites(manifest.contracts)
-    arguments = pytest_args(suites, root)
+    arguments = pytest_args(suites, root, cwd)
     for (name, path), argument in zip(suites.items(), arguments, strict=False):
         if "::" in argument or "[" in argument:
             raise CharterError(
@@ -146,7 +151,7 @@ def _run_suites(root: Path, manifest: Manifest) -> int:
     fixtures = _load_fixtures(root)
     if fixtures:
         plugins += [fixtures, _PytestNames(fixtures, run)]
-    with without_environment(PYTEST_ENVIRONMENT):
+    with without_environment(environ, PYTEST_ENVIRONMENT):
         exit_code = int(pytest.main(arguments, plugins=plugins))
     if tally.interrupted:
         raise KeyboardInterrupt
@@ -164,22 +169,22 @@ def _run_suites(root: Path, manifest: Manifest) -> int:
     return 0
 
 
-def pytest_args(suites: dict[str, Path], root: Path) -> list[str]:
+def pytest_args(suites: dict[str, Path], root: Path, cwd: Path) -> list[str]:
     """The call that reads the kit's configuration and nothing of the claimant's (decision 10).
 
-    It starts with one argument per suite, in order.
+    It starts with one argument per suite, in order. `cwd` is the process's working directory,
+    which pytest resolves relative arguments against.
     """
-    here = Path.cwd()  # pytest resolves relative arguments against it
     return [
         # Directories, never --pyargs (V1, V2). Relative, because pytest reads `::` and `[` in an
         # argument as a test selection: whatever the suite shares with the root isn't seen.
-        *(os.path.relpath(path, here) for path in suites.values()),
+        *(os.path.relpath(path, cwd) for path in suites.values()),
         "-c",
         str(KIT_INI),  # the claimant's [tool.pytest.ini_options] is never read
         "--rootdir",
         # Node ids relative to the claimant. pytest expands $NAME in --rootdir, so it is given
         # relative to the working directory, below the root: only `..` parts, nothing to expand.
-        os.path.relpath(root, here),
+        os.path.relpath(root, cwd),
         "--noconftest",  # no conftest.py from anyone (V2, V4, N1)
         # Not for conftests (there are none): it stops pytest listing every directory from / down
         # to each suite, which costs most of a second where /tmp is large.
@@ -192,17 +197,17 @@ def pytest_args(suites: dict[str, Path], root: Path) -> list[str]:
 
 
 @contextmanager
-def without_environment(names: Iterable[str]) -> Iterator[None]:
-    """Remove `names` from the environment for the block, then put back exactly what was there."""
-    saved = {name: os.environ.pop(name, None) for name in names}
+def without_environment(environ: MutableMapping[str, str], names: Iterable[str]) -> Iterator[None]:
+    """Remove `names` from `environ` for the block, then put back exactly what was there."""
+    saved = {name: environ.pop(name, None) for name in names}
     try:
         yield
     finally:
         for name, value in saved.items():
             if value is None:
-                os.environ.pop(name, None)
+                environ.pop(name, None)
             else:
-                os.environ[name] = value
+                environ[name] = value
 
 
 def _load_fixtures(root: Path) -> ModuleType | None:

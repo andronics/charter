@@ -14,6 +14,14 @@ dependencies = [
 [project.entry-points."charter.suites"]
 charter-v1 = "charter.suite"
 
+# charter claims its own charter (design record 0002, open question 4). tests/unit/suite/test_self.py
+# checks it, without clause 3 until 1.0.0.
+[tool.charter]
+contracts = ["charter-v1"]
+record = "docs/design/0003-charter-scope.md"
+# The command alone reads the environment. The surface writer is in the suite, which isn't bound.
+setup = ["charter._cli:main"]
+
 [project.urls]
 Homepage = "https://github.com/andronics/charter"
 Documentation = "https://github.com/andronics/charter/wiki"
