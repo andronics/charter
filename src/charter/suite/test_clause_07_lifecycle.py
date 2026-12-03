@@ -81,42 +81,50 @@ def check_import(root: Path, project: Project, sources: Sequence[SourceFile]) ->
     # A token the module can't guess, so its own output is never taken for the report.
     marker = f"{MARKER}{secrets.token_hex(8)}: "
     path = [os.path.abspath(entry) for entry in sys.path]
-    payload = json.dumps({"path": path, "modules": modules, "marker": marker})
+    # On stdin, read whole before any module is imported: argv is the module's to read.
+    payload = json.dumps({"path": path, "modules": modules, "marker": marker}).encode()
+    findings: list[Finding] = []
     try:
-        done = subprocess.run(  # noqa: S603 - this Python, the kit's own script, JSON
-            [sys.executable, "-I", "-B", str(_PROBE), payload],
+        done = subprocess.run(  # noqa: S603 - this Python, the kit's own script
+            [sys.executable, "-I", "-B", str(_PROBE)],
+            input=payload,
             env={},
             cwd=root,
-            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=TIMEOUT,
             check=False,
         )
-    except subprocess.TimeoutExpired:
+        stdout, stderr, code = done.stdout, done.stderr, done.returncode
+    except subprocess.TimeoutExpired as expired:
+        # The report was written before exit waited on the thread: it names the module.
         why = f"importing every module did not end within {TIMEOUT:g} s: a thread left running?"
-        return [Finding(init, 1, 7, why)]
+        findings.append(Finding(init, 1, 7, why))
+        stdout, stderr, code = expired.stdout or b"", expired.stderr or b"", None
     except OSError as error:
         return [Finding(init, 1, 7, f"no new Python process to import in: {error}")]
-    out = done.stdout.decode("utf-8", "replace")
-    err = done.stderr.decode("utf-8", "replace")
-    lines = out.splitlines(keepends=True)
-    reports = [i for i, line in enumerate(lines) if line.startswith(marker)]
-    findings: list[Finding] = []
-    if not reports:
-        why = f"importing every module ended before its report, exit code {done.returncode}"
-        findings.append(Finding(init, 1, 7, f"{why}: sys.exit, os._exit or a crash on import"))
+    out = stdout.decode("utf-8", "replace")
+    err = stderr.decode("utf-8", "replace")
+    # Anywhere, not at a line's start: a module's output without a newline would come first.
+    start = out.find(marker)
+    if start < 0:
+        if code is not None:
+            why = f"importing every module ended before its report, exit code {code}"
+            findings.append(Finding(init, 1, 7, f"{why}: sys.exit, os._exit or a crash on import"))
     else:
-        report = lines.pop(reports[0]).removeprefix(marker)
+        end = out.find("\n", start)
+        end = len(out) if end < 0 else end + 1
+        report = out[start + len(marker) : end]
+        out = out[:start] + out[end:]
         problems = _problems(report)
         if problems is None:
             why = f"the import's report can't be read: {_excerpt([report])}"
             findings.append(Finding(init, 1, 7, why))
         for module, problem in problems or []:
             findings.append(Finding(paths.get(module, init), 1, 7, f"importing {module} {problem}"))
-        if done.returncode:
-            findings.append(Finding(init, 1, 7, f"the import exited {done.returncode}"))
-    if "".join(lines):
-        findings.append(Finding(init, 1, 7, f"importing wrote to stdout: {_excerpt(lines)}"))
+        if code:
+            findings.append(Finding(init, 1, 7, f"the import exited {code}"))
+    if out:
+        findings.append(Finding(init, 1, 7, f"importing wrote to stdout: {_excerpt([out])}"))
     if err:
         findings.append(Finding(init, 1, 7, f"importing wrote to stderr: {_excerpt([err])}"))
     return findings

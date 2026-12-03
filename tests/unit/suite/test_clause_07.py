@@ -6,7 +6,7 @@ import pytest
 
 from charter.suite import test_clause_07_lifecycle as clause_07
 from tests.unit.suite.builder import CONFIG, FILES, INIT, PACKAGE, SUITE
-from tests.unit.suite.harness import passes, violates
+from tests.unit.suite.harness import findings, passes, violates
 
 MAIN = f"src/{PACKAGE}/__main__.py"
 # A module nothing imports: it is read, never run.
@@ -285,10 +285,27 @@ def test_an_import_that_does_nothing_passes(patch: dict[str, str | None]) -> Non
     passes(patch, imported=True)
 
 
-def test_a_process_that_never_ends_is_a_finding(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(clause_07, "TIMEOUT", 0.5)
+def test_a_process_that_never_ends_names_the_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(clause_07, "TIMEOUT", 2.0)
     source = "import threading\n\nthreading.Thread(target=threading.Event().wait).start()\n"
-    violates(7, {OTHER: source}, "did not end within 0.5 s", imported=True)
+    found = [str(f) for f in findings({OTHER: source}, imported=True)[7]]
+    assert any("did not end within 2 s" in f for f in found), found
+    assert any("importing demo_module.other started a thread" in f for f in found), found
+
+
+def test_output_without_a_newline_does_not_hide_the_report() -> None:
+    source = "import os\n\nos.write(1, b'partial')\n"
+    found = [str(f) for f in findings({OTHER: source}, imported=True)[7]]
+    assert len(found) == 1, found
+    assert "wrote to stdout: 'partial'" in found[0]
+
+
+def test_the_probe_takes_nothing_from_argv_and_leaves_stdin_empty() -> None:
+    source = (
+        "import sys\n\nif sys.argv[1:]:\n    raise ValueError(sys.argv)\n"
+        "if sys.stdin.read():\n    raise ValueError('stdin')\n"
+    )
+    passes({OTHER: source}, imported=True)
 
 
 def test_a_python_that_cannot_start_is_a_finding(monkeypatch: pytest.MonkeyPatch) -> None:

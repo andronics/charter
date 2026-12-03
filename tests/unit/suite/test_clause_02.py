@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from charter.suite._source import list_sources, type_name
+from charter.suite._source import SourceError, list_sources, type_name
 from charter.suite.surface import Surface, differences, dumps, entry
 from tests.unit.suite.builder import CONFIG, ERRORS, FILES, INIT, PACKAGE, SNAPSHOT
 from tests.unit.suite.harness import passes, violates
@@ -371,3 +371,120 @@ def test_a_member_missing_from_one_side_is_named() -> None:
         "`C`: attributes is in the source only",
         "`C.methods`: a is in the snapshot only",
     ]
+
+
+def rendered(tmp_path: Path, files: dict[str, str], names: list[str]) -> dict[str, object]:
+    """Each name's entry, from a package `rendered_surface` of `files`, each executed in place."""
+    package = tmp_path / "rendered_surface"
+    for relative, text in files.items():
+        (package / relative).parent.mkdir(parents=True, exist_ok=True)
+        (package / relative).write_text(text)
+    sources = list_sources(package, "rendered_surface")
+    init: dict[str, object] = {}
+    for relative, text in files.items():
+        module = "rendered_surface." + relative.removesuffix(".py").replace("/", ".")
+        namespace: dict[str, object] = {"__name__": module.removesuffix(".__init__")}
+        exec(compile(text, str(package / relative), "exec"), namespace)  # noqa: S102
+        if relative == "__init__.py":
+            init = namespace
+    return {name: entry(init[name], sources) for name in names}
+
+
+def test_aliases_have_one_kind_on_every_python(tmp_path: Path) -> None:
+    source = (
+        "from typing import List, Optional, Union\n\n"
+        "A = int | str\nB = Optional[int]\nC = Union[int, str]\nD = list[int]\nE = List[int]\n"
+    )
+    assert rendered(tmp_path, {"__init__.py": source}, ["A", "B", "C", "D", "E"]) == {
+        "A": {"kind": "Union"},
+        "B": {"kind": "Union"},
+        "C": {"kind": "Union"},
+        "D": {"kind": "GenericAlias"},
+        "E": {"kind": "GenericAlias"},
+    }
+
+
+def test_the_overloads_of_a_function_are_recorded(tmp_path: Path) -> None:
+    source = (
+        "import typing\nfrom typing import overload\n\n\n"
+        "@overload\ndef f(x: int) -> int: ...\n\n\n"
+        "@typing.overload\ndef f(x: str) -> str: ...\n\n\n"
+        "def f(x: object) -> object:\n    return x\n\n\n"
+        "def g(x: int) -> int:\n    return x\n"
+    )
+    assert rendered(tmp_path, {"__init__.py": source}, ["f", "g"]) == {
+        "f": {
+            "kind": "function",
+            "def": "def f(x: object) -> object",
+            "overloads": [
+                "@overload def f(x: int) -> int",
+                "@typing.overload def f(x: str) -> str",
+            ],
+        },
+        "g": {"kind": "function", "def": "def g(x: int) -> int"},
+    }
+
+
+def test_a_class_whose_module_is_reassigned_is_still_rendered(tmp_path: Path) -> None:
+    source = (
+        "class Moved:\n    __module__ = 'elsewhere'\n\n    def go(self) -> None:\n        pass\n"
+    )
+    assert rendered(tmp_path, {"__init__.py": source, "other.py": "X = 1\n"}, ["Moved"]) == {
+        "Moved": {
+            "kind": "class",
+            "def": "class Moved",
+            "attributes": ["__module__ = 'elsewhere'"],
+            "methods": {"go": ["def go(self) -> None"]},
+        }
+    }
+
+
+def test_a_class_that_could_be_either_of_two_is_a_finding(tmp_path: Path) -> None:
+    text = "class Twin:\n    __module__ = 'elsewhere'\n"
+    with pytest.raises(SourceError, match="Twin"):
+        rendered(tmp_path, {"__init__.py": text, "copy.py": text}, ["Twin"])
+
+
+def test_an_exported_bound_method_records_its_function(tmp_path: Path) -> None:
+    source = (
+        "class _Greeter:\n    def hello(self, name: str) -> str:\n        return name\n\n"
+        "    @classmethod\n    def build(cls, n: int) -> '_Greeter':\n        return cls()\n\n\n"
+        "hello = _Greeter().hello\nbuild = _Greeter.build\n"
+    )
+    assert rendered(tmp_path, {"__init__.py": source}, ["hello", "build"]) == {
+        "hello": {"kind": "method", "def": "def hello(self, name: str) -> str"},
+        "build": {"kind": "method", "def": "@classmethod def build(cls, n: int) -> '_Greeter'"},
+    }
+
+
+def test_dunder_members_assigned_in_a_class_body_are_recorded(tmp_path: Path) -> None:
+    source = (
+        "class Point:\n    __slots__ = ('x',)\n    __match_args__: tuple[str] = ('x',)\n"
+        "    __hash__ = None\n    _private = 1\n"
+    )
+    assert rendered(tmp_path, {"__init__.py": source}, ["Point"])["Point"] == {
+        "kind": "class",
+        "def": "class Point",
+        "attributes": [
+            "__slots__ = ('x',)",
+            "__match_args__: tuple[str] = ('x',)",
+            "__hash__ = None",
+        ],
+        "methods": {},
+    }
+
+
+SUBMODULE = f"src/{PACKAGE}/extras.py"
+WITH_SUBMODULE = FILES[INIT].replace(ALL, ALL[:-1] + ', "extras"]')
+
+
+def test_a_submodule_in_all_resolves_as_a_star_import_does() -> None:
+    """Imported if the package lacks it, so the suite and the command agree whatever ran first."""
+    entry = '  "extras": {\n    "kind": "module"\n  },\n  "greet"'
+    snapshot = FILES[SNAPSHOT].replace('  "greet"', entry)
+    passes({INIT: WITH_SUBMODULE, SUBMODULE: "VALUE = 1\n", SNAPSHOT: snapshot})
+
+
+def test_a_submodule_in_all_that_fails_to_import_is_a_finding() -> None:
+    patch = {INIT: WITH_SUBMODULE, SUBMODULE: "raise SystemExit(0)\n"}
+    violates(2, patch, "`__all__` lists 'extras': importing it raised SystemExit")

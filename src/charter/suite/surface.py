@@ -17,10 +17,11 @@ import importlib
 import inspect
 import json
 import sys
+import typing
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from types import FunctionType, ModuleType
+from types import FunctionType, MethodType, ModuleType, UnionType
 from typing import cast
 
 from charter._cli import (
@@ -39,6 +40,7 @@ from charter._manifest import find_root
 from charter.suite._source import (
     Finding,
     FunctionNode,
+    SourceError,
     SourceFile,
     describe,
     locate_class,
@@ -48,6 +50,7 @@ from charter.suite._source import (
 )
 
 SNAPSHOT = "charter-surface.json"
+_OVERLOAD = frozenset({"typing.overload", "typing_extensions.overload"})
 COMMAND = "python -m charter.suite.surface"
 
 type Entry = dict[str, object]
@@ -94,15 +97,30 @@ def exports(subject: ModuleType, package: str, sources: Sequence[SourceFile]) ->
             problems.append(Finding(*where, 2, f"`__all__` lists {item!r} more than once"))
         else:
             names.append(item)
+    modules = {source.module for source in sources}
     for name in names:
         try:
             objects[name] = getattr(subject, name)
+            continue
         except KeyboardInterrupt:
             raise
         except AttributeError:
-            problems.append(Finding(*where, 2, f"`__all__` lists {name!r}, which {package} lacks"))
+            pass
         except BaseException as error:
             problem = f"`__all__` lists {name!r}: looking it up raised {describe(error)}"
+            problems.append(Finding(*where, 2, problem))
+            continue
+        # As `from package import *` does: a submodule it lists is imported. Whether or not
+        # something imported it first, the suite and the command then see the same surface.
+        if f"{package}.{name}" not in modules:
+            problems.append(Finding(*where, 2, f"`__all__` lists {name!r}, which {package} lacks"))
+            continue
+        try:
+            objects[name] = importlib.import_module(f"{package}.{name}")
+        except KeyboardInterrupt:
+            raise
+        except BaseException as error:
+            problem = f"`__all__` lists {name!r}: importing it raised {describe(error)}"
             problems.append(Finding(*where, 2, problem))
     return Exports(where, objects, tuple(problems))
 
@@ -138,21 +156,65 @@ def surface(found: Exports, sources: Sequence[SourceFile]) -> tuple[Surface, lis
 def entry(obj: object, sources: Sequence[SourceFile]) -> Entry:
     """One name's entry. It may run the claimant's code: the caller catches what it raises."""
     if issubclass(type(obj), type):  # not isinstance: a __class__ of its own would answer
-        cls = cast(type, obj)
-        first_line = vars(cls).get("__firstlineno__")
-        node = None
-        if isinstance(first_line, int):
-            node = locate_class(cls.__module__, cls.__name__, first_line, sources)
+        node = _class_node(cast(type, obj), sources)
         return {"kind": "class"} if node is None else _class(node)
+    kind = "function"
+    if isinstance(obj, MethodType):  # a bound method: its function has the def
+        kind, obj = "method", obj.__func__
     function = inspect.unwrap(obj) if callable(obj) else obj
     if isinstance(function, FunctionType):
         located = locate_function(function, sources)
-        return {"kind": "function"} if located is None else _function(located[1])
+        return {"kind": kind} if located is None else _function(kind, *located)
+    # The classes behind these differ between Python versions (3.14 made every union one).
+    origin = typing.get_origin(obj)
+    if origin is not None:
+        return {"kind": "Union" if origin in (typing.Union, UnionType) else "GenericAlias"}
     return {"kind": type(obj).__qualname__}
 
 
-def _function(node: FunctionNode) -> Entry:
-    return {"kind": "function", "def": _def(node)}
+def _class_node(cls: type, sources: Sequence[SourceFile]) -> ast.ClassDef | None:
+    """The class statement, by its module and `__firstlineno__`, or, when `__module__` was
+    reassigned, by its name and first line in any file of the package: one of them, or none."""
+    first_line = vars(cls).get("__firstlineno__")
+    if not isinstance(first_line, int):
+        return None
+    node = locate_class(cls.__module__, cls.__name__, first_line, sources)
+    if node is not None:
+        return node
+    found = [
+        (source, node)
+        for source in sources
+        if (node := locate_class(source.module, cls.__name__, first_line, sources)) is not None
+    ]
+    if len(found) > 1:
+        places = ", ".join(f"{source.path}:{first_line}" for source, _ in found)
+        raise SourceError(f"class {cls.__name__} could be any of {places}")
+    return found[0][1] if found else None
+
+
+def _function(kind: str, source: SourceFile, node: FunctionNode) -> Entry:
+    found: Entry = {"kind": kind, "def": _def(node)}
+    overloads = [_def(other) for other in _overloads(source, node)]
+    if overloads:
+        found["overloads"] = overloads
+    return found
+
+
+def _overloads(source: SourceFile, node: FunctionNode) -> list[FunctionNode]:
+    """The `@overload` defs of the same name beside `node`, in order."""
+    for parent in ast.walk(source.tree):
+        for field in ("body", "orelse", "finalbody"):
+            body = getattr(parent, field, None)
+            if isinstance(body, list) and any(statement is node for statement in body):
+                return [
+                    other
+                    for other in body
+                    if isinstance(other, ast.FunctionDef | ast.AsyncFunctionDef)
+                    and other is not node
+                    and other.name == node.name
+                    and any(source.qualified_names(d) & _OVERLOAD for d in other.decorator_list)
+                ]
+    return []
 
 
 def _def(node: FunctionNode) -> str:
@@ -173,14 +235,14 @@ def _class(node: ast.ClassDef) -> Entry:
                 methods.setdefault(statement.name, []).append(_def(statement))
         elif isinstance(statement, ast.AnnAssign):
             target = statement.target
-            if isinstance(target, ast.Name) and _public(target.id):
+            if isinstance(target, ast.Name) and _public(target.id, dunder=True):
                 attributes.append(ast.unparse(statement))
         elif isinstance(statement, ast.Assign):
             value = ast.unparse(statement.value)
             attributes += [
                 f"{target.id} = {value}"
                 for target in statement.targets
-                if isinstance(target, ast.Name) and _public(target.id)
+                if isinstance(target, ast.Name) and _public(target.id, dunder=True)
             ]
     return {
         "kind": "class",

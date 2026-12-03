@@ -217,19 +217,6 @@ Write the scope record, or correct `record`: it is a file's path from the projec
 A `setup` entry doesn't name a function of the module. The rest of the line is one of the messages under
 [What the suite can't read](#what-the-suite-cant-read). The path is `pyproject.toml`; the line is always 1.
 
-### "...: clause 3: version '...' is below 1.0.0: ..." or "... is not SemVer: ..."
-
-A released module starts at 1.0.0 and has a three-part version; only exactly `0.0.0` passes before that.
-Ask release-please for the first release with a `Release-As: 1.0.0` commit footer.
-
-### "...: clause 3: [project] version is '...' but the installed distribution's is '...': ..."
-
-The installed metadata is stale, or the build writes another version. Run `uv sync` (`--reinstall-package
-NAME` if it stays).
-
-### "...: clause 3: the installed distribution has no version: ..."
-
-Its metadata is broken. Reinstall it with `uv sync --reinstall-package NAME`.
 ### "...: clause 2: no `__all__`: list the public names"
 
 Every module declares its surface in `__all__` in its package's `__init__.py`, as a list or tuple of the
@@ -238,7 +225,8 @@ names it exports.
 ### "...: clause 2: `__all__` lists '...', which PACKAGE lacks" (or "... more than once", "holds a ...", "is a ...")
 
 `__all__` names something the package doesn't have, or lists a name twice, or holds something other than a
-str, or isn't a list or tuple. A submodule listed there must be imported by the `__init__.py`. "looking it up
+str, or isn't a list or tuple. A submodule listed there is imported, as `from package import *` would; "importing it raised" means it
+failed to. "looking it up
 raised" or "reading `__all__` raised" means a module `__getattr__` raised: the error follows.
 
 ### "...charter-surface.json:1: clause 2: no snapshot of the surface: ..."
@@ -261,6 +249,20 @@ error follows.
 
 The lines above it are clause 2's problems with `__all__`; fix them and run it again. "subject: importing
 ...: ..." means the package raised or exited on import.
+
+### "...: clause 3: version '...' is below 1.0.0: ..." or "... is not SemVer: ..."
+
+A released module starts at 1.0.0 and has a three-part version; only exactly `0.0.0` passes before that.
+Ask release-please for the first release with a `Release-As: 1.0.0` commit footer.
+
+### "...: clause 3: [project] version is '...' but the installed distribution's is '...': ..."
+
+The installed metadata is stale, or the build writes another version. Run `uv sync` (`--reinstall-package
+NAME` if it stays).
+
+### "...: clause 3: the installed distribution has no version: ..."
+
+Its metadata is broken. Reinstall it with `uv sync --reinstall-package NAME`.
 
 ### "...: clause 4: `os....` outside a setup function; ..."
 
@@ -376,7 +378,8 @@ logger has no handler, so a module logging at import is found here.
 ### "...: clause 7: importing every module ended before its report, exit code N: ..." (or "the import exited N", "did not end within 60 s")
 
 A module called `os._exit` or crashed on import, an exit hook changed the exit code, or a thread that isn't a
-daemon was still running at exit. Nothing may start on import.
+daemon was still running at exit; then a "started a thread" line names the module. Nothing may start on
+import.
 
 ### "...: clause 7: no new Python process to import in: ..."
 

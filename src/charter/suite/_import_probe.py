@@ -1,6 +1,7 @@
 """Clause 7's import check, run as a script in a new process: import each module, say what it did.
 
-argv[1] is JSON: `path`, the parent's sys.path, `modules`, the names to import in order, and
+Its stdin is JSON, read whole before any module is imported, which then finds it empty:
+`path`, the parent's sys.path, `modules`, the names to import in order, and
 `marker`, MARKER and a token the parent chose. It imports only the standard library before them. Its
 one line on stdout is the marker and a JSON list of `[module, problem]` pairs; anything else on
 stdout or stderr was written by the modules imported, or by an exit hook they left.
@@ -41,7 +42,7 @@ def _same(before: tuple[Any, ...], after: tuple[Any, ...]) -> bool:
 
 
 def main() -> None:
-    payload = json.loads(sys.argv[1])
+    payload = json.loads(sys.stdin.buffer.read())
     sys.path[:] = payload["path"]
     started: list[str] = []
 
