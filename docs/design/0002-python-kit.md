@@ -43,7 +43,7 @@ N2) came from that.
 
 ## Decision
 
-The decisions below were accepted as recommended in the plan that followed 0001. Each states what was
+The decisions below were accepted as recommended after 0001 was approved. Each states what was
 decided; the options that lost are under [Alternatives considered](#alternatives-considered).
 
 ### Module layout
@@ -90,7 +90,8 @@ dev = ["jsonschema>=4.23"]
    `not_found`; two distributions offering one identifier is `conflict`. The value must name a package, not
    an attribute, or it is `invalid`. Its directory comes from `importlib.util.find_spec`, which imports the
    suite's parent package but not the suite.
-4. **Subject.** Decision 12.
+4. **Subject.** Decision 12. Resolved here when a `charter-vN` is claimed; otherwise only if a suite asks for
+   `project` or `subject`, so that a role-only claimant needn't be an installable package.
 5. **Fixtures.** `tests/charter_fixtures.py`, if it exists, is loaded from its path (decision 11).
 6. **pytest**, in-process, with the claimed suites' directories as arguments (decision 10), the kit's
    fixtures plugin, the tally and the claimant's fixtures module as plugins.
@@ -99,7 +100,8 @@ dev = ["jsonschema>=4.23"]
 ### Fixtures
 
 Every suite may ask for four session-scoped fixtures, defined at module level in `charter._plugin` (V5). Their
-values are resolved before pytest starts and put in `config.stash`:
+root and manifest are resolved before pytest starts and put in `config.stash`; `project` is resolved by
+decision 12:
 
 | Fixture | Type | Holds |
 |---|---|---|
@@ -109,7 +111,8 @@ values are resolved before pytest starts and put in `config.stash`:
 | `subject` | `types.ModuleType` | The claimant's package, imported on first use |
 
 `subject` imports lazily, so a package that fails to import fails a test, with pytest's traceback, instead of
-stopping the runner. `suite_packages` comes from the entry points whose distribution is the claimant's own:
+stopping the runner. The exception is a definer claiming its own suite: finding the suite imports its
+parent, the subject itself, so an import error there ends the run as `failed`. `suite_packages` comes from the entry points whose distribution is the claimant's own:
 it is how charter-v1's checks leave a definer's suite out (decision 15). These four names are reserved: a
 claimant's fixtures module that defines one is `invalid`.
 
@@ -145,7 +148,6 @@ class Run:
 
     root: Path
     manifest: Manifest
-    project: Project
 
 
 RUN = pytest.StashKey[Run]()
@@ -163,7 +165,7 @@ def manifest(request: pytest.FixtureRequest) -> Manifest:
 
 @pytest.fixture(scope="session")
 def project(request: pytest.FixtureRequest) -> Project:
-    return request.config.stash[RUN].project
+    return find_project(request.config.stash[RUN].root)  # decision 12
 
 
 @pytest.fixture(scope="session")
@@ -240,7 +242,8 @@ fixtures go in its test modules, or in a helper module they import.
 A role contract's suite asks for a fixture by name, as 0001 says. The claimant supplies it in
 `tests/charter_fixtures.py`, which the runner loads from its path as a pytest plugin, so `tests/` needn't be a
 package. It isn't a conftest: nothing else in `tests/` is loaded, and no hook in the claimant's conftests
-runs.
+runs. It may supply fixtures only: a module attribute whose name starts with `pytest_` (a hook, or
+`pytest_plugins`) is `invalid`, because a hook could drop failing tests unseen, which would be a waiver.
 
 ### Decision 12: finding the subject
 
@@ -259,6 +262,8 @@ counts what pytest's exit code doesn't (V6), and the run fails on any of:
 - a claimed suite collected nothing;
 - any test was deselected;
 - any report in setup, call or teardown was skipped or failed;
+- any collection report that isn't a pass: a module-level `pytest.skip` or `importorskip` drops a whole
+  test module while pytest exits 0;
 - any xfail or xpass;
 - a collected test that never reported a passing call (`--co`, or a run cut short).
 
@@ -279,6 +284,10 @@ class Tally:
 
     def pytest_deselected(self, items: list[pytest.Item]) -> None:
         self.problems += [f"deselected: {item.nodeid}" for item in items]
+
+    def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+        if report.outcome != "passed":
+            self.problems.append(f"{report.outcome} while collecting: {report.nodeid}")
 
     def pytest_collection_finish(self, session: pytest.Session) -> None:
         for item in session.items:
@@ -322,12 +331,17 @@ the draft CLI spec, a separate project:
 | Code | When | Category |
 |---|---|---|
 | 0 | Every claimed suite ran and every collected test passed | n/a |
-| 1 | The verdict found a reason to fail, or the kit failed unexpectedly | `failed` |
+| 1 | The verdict found a reason to fail, collection errors included; `tests/charter_fixtures.py` or a suite's parent package raises on import; the kit failed unexpectedly | `failed` |
 | 2 | An unknown flag or an argument | `invalid`, from the command line |
-| 3 | No `[tool.charter]`; a manifest the schema rejects; `record` outside the root; a suite entry point that isn't a package; a reserved fixture name redefined | `invalid`, from configuration |
+| 3 | No `[tool.charter]`; a manifest the schema rejects; `record` outside the root; a suite entry point that isn't a package; a reserved fixture name or a `pytest_` name in the fixtures module; `pyproject.toml` that isn't valid TOML or has no `[project] name` where one is needed | `invalid`, from configuration |
 | 4 | No `pyproject.toml` up to `/`; a claimed suite not installed; the subject or its distribution not found | `not_found` |
 | 5 | Two installed distributions offer the same identifier | `conflict` |
-| 130 | Interrupted, by Ctrl-C or pytest's own interrupted exit | `interrupted` |
+| 130 | Ctrl-C | `interrupted` |
+
+pytest exits 2 both for Ctrl-C and for collection errors, so the exit code can't tell them apart: the tally
+notes a `pytest_keyboard_interrupt` whose exception type is exactly `KeyboardInterrupt`, and only that gives
+130. `interrupted` is not a `CharterError` category, which clause 6 limits to five: the command line sets 130
+itself.
 
 `--help` goes to stdout and exits 0; `--version` prints `charter <kit version>` and exits 0.
 
@@ -396,7 +410,7 @@ metadata, not from `pyproject.toml`.
   its coverage floor with every test passing (V1), and its conftests load (V2).
 - **Honouring the claimant's configuration** (10). Its coverage floor, warning filters, plugins and `-k`
   decide the verdict, and differ per claimant.
-- **`--confcutdir` at the suites' common directory**, as first planned (10). Leaks the claimant's root
+- **`--confcutdir` at the suites' common directory** (10). Leaks the claimant's root
   conftest whenever a suite is under that root (N1).
 - **pytest in a subprocess with a clean environment** (10). The fixtures' values would have to be serialised
   across, and the kit's own tests would lose coverage of the run (V11 shows in-process works).
@@ -416,7 +430,7 @@ metadata, not from `pyproject.toml`.
 - **A `charter` console script** (14). A PyPI package already installs a `charter` command (0001, question 6).
 - **Flags to select suites or tests** (14). Would let CI run less than is claimed.
 - **pytest as an optional extra** (14). Every claimant would add it, and forgetting it fails at run time.
-- **Exit codes 0 to 4 only**, as the plan put it (14). A duplicate suite is a conflict, which the CLI spec
+- **Exit codes 0 to 4 only** (14). A duplicate suite is a conflict, which the CLI spec
   gives 5, and Ctrl-C is 130; squeezing them into 1 loses what an agent can act on.
 - **Striking 0001's role-contract sentence instead of fixing the schema** (2). Removes the pilot claim of
   `config-v1` by a project that isn't a module.
@@ -426,18 +440,18 @@ metadata, not from `pyproject.toml`.
 ## Consequences
 
 - **Easier:** a claimant's verdict depends only on its package, its manifest and the suites it claims, not
-  on its pytest or coverage settings. Every way a run can pass silently has a test (K5.2).
+  on its pytest or coverage settings. Each known way a run can pass silently has a test.
 - **Harder:** definers write suites without `conftest.py` or third-party plugins. The runner briefly edits
   `os.environ` for the pytest call. Two schema copies exist, held together by a test.
 - **A claimant's first release must be 1.0.0** (`Release-As: 1.0.0`). A 0.1.0 release fails clause 3 from
   then on.
-- **0001 needs change-log rows** (K1.2): suites are run by directory, not `--pyargs`; role fixtures come from
+- **0001 needs change-log rows:** suites are run by directory, not `--pyargs`; role fixtures come from
   `tests/charter_fixtures.py`, not `conftest.py`; the runner fails on any non-pass, not only a skip, and on
   a duplicate suite; the schema change in decision 2; the 0.0.0 rule.
 - **Testing.** The kit's tests run the runner in-process (V11), against claimants generated in `tmp_path`.
   Entry points come from hand-written `.dist-info` directories on `sys.path` (V7), so no test builds or
   installs anything, and none touches the network.
-- **Rollout:** PR B (packaging, manifest, discovery), then PR C (the runner), each with its tests. Nothing
+- **Rollout:** one pull request for packaging, manifest and discovery, then one for the runner, each with its tests. Nothing
   outside this project depends on the kit until the first module's CI. **Rollback:** revert the PRs; no
   claimant exists yet.
 - **Wiki:** API-Reference (the command, exit codes, the four fixtures, `tests/charter_fixtures.py`, the
@@ -449,18 +463,18 @@ metadata, not from `pyproject.toml`.
 
 All four are decided as recommended (2026-12-03).
 
-1. **Exit code 5 for a duplicate suite, and 130 for an interrupt, where the plan said 0 to 4?**
+1. **Exit code 5 for a duplicate suite, and 130 for an interrupt, beyond 0 to 4?**
    *Recommendation: yes.* Both follow the draft CLI spec, and a duplicate is a different
    fix from a missing suite.
-2. **Is pytest 8.4 the right floor?** *Recommendation: yes, verified at K2.1.* `--disable-plugin-autoload` was
+2. **Is pytest 8.4 the right floor?** *Recommendation: yes, verified when the dependency is added.* `--disable-plugin-autoload` was
    tried only on 9.2.0, and its first release was recalled, not checked. A lower floor needs
    `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` set for the call instead.
 3. **Is a suite without `conftest.py` acceptable to definers?** *Recommendation: yes.* Fixtures in the test
    modules, or a helper module they import, do the same job, and a suite's own conftest is the one isolation
    gap N1 leaves otherwise. Revisit if a definer's suite can't be written this way.
-4. **Does charter claim `charter-v1` itself?** *Recommendation: yes, from S9.1*, with this record as its scope
+4. **Does charter claim `charter-v1` itself?** *Recommendation: yes, once the suite can check it*, with this record as its scope
    record and `0.0.0` under decision 3 until its 1.0.0. The runner reads the working directory and edits the
-   environment, so `main` has to be listed under `setup` or the check finds it; settle which at S9.1.
+   environment, so `main` has to be listed under `setup` or the check finds it; settle which then.
    The self-check leaves clause 3 out until 1.0.0: a 0.1.0 rehearsal release would fail it.
 
 ## Change log
