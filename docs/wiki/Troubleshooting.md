@@ -185,7 +185,8 @@ root are fine; in the rest of the path they are not. Install the environment und
 
 ### "NODE: no passing call"
 
-A collected test never passed its call: the run was cut short, by `pytest.exit()` for example.
+A collected test never passed its call, and no line above says why for that test: the run was cut short, by
+`pytest.exit()` or a collection error for example.
 
 ### "NODE: outside every claimed suite"
 
@@ -200,7 +201,8 @@ the exit code it was given, 0 included, so the kit fails it whatever that code.
 ### "pytest: exited N"
 
 pytest's own exit code wasn't 0. With a reason above, that is its cause; alone, read pytest's report. 3 is
-an internal error, such as a test module calling `sys.exit()` on import.
+an internal error, such as a test module calling `sys.exit()` on import. It isn't printed for exit 1 when a
+failed test is already listed.
 
 ## What `charter-v1` finds
 

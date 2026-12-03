@@ -1,6 +1,7 @@
 """main(): the command line, the isolated pytest call and the exit code (design record 0002)."""
 
 import argparse
+import contextlib
 import importlib.util
 import inspect
 import os
@@ -159,7 +160,7 @@ def _run_suites(root: Path, manifest: Manifest) -> int:
         raise run.error
     if reasons:
         return 1
-    sys.stderr.write(f"charter: {', '.join(suites)}: every test passed\n")
+    _say(f"charter: {', '.join(suites)}: every test passed")
     return 0
 
 
@@ -299,6 +300,15 @@ def _provided_by_pytest(config: pytest.Config, skip: tuple[object, ...]) -> set[
 
 
 def _report(what_and_why: str, hint: str | None) -> None:
-    sys.stderr.write(f"error: {what_and_why}\n")
+    _say(f"error: {what_and_why}")
     if hint:
-        sys.stderr.write(f"hint: {hint}\n")
+        _say(f"hint: {hint}")
+
+
+def _say(line: str) -> None:
+    """One of the kit's lines, on stderr, after whatever stdout already holds."""
+    # Piped, as in a CI log, stdout is block-buffered: pytest's summary would come out last.
+    # A stdout that is closed, broken or absent must not change the exit code.
+    with contextlib.suppress(AttributeError, OSError, ValueError):
+        sys.stdout.flush()
+    sys.stderr.write(f"{line}\n")

@@ -25,6 +25,9 @@ class Tally:
         self.collected: dict[str, set[Key]] = {name: set() for name in suites}
         self.owners: dict[Key, list[str]] = {}
         self.passed: set[Key] = set()
+        # Tests with a reason of their own, and whether one failed: what verdict() needn't repeat.
+        self.explained: set[Key] = set()
+        self.test_failed = False
         self.problems: list[str] = []
         self.interrupted = False
         self.running = False
@@ -112,12 +115,18 @@ class Tally:
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         key = (report.location[0], report.nodeid)
         label = self._label(self.owners.get(key, []), report.nodeid)
+        if report.outcome == "failed":
+            self.test_failed = True
         if hasattr(report, "wasxfail"):
-            self.problems.append(f"{label}: xfail or xpass")
+            reason = "xfail or xpass"
         elif report.outcome != "passed":
-            self.problems.append(f"{label}: {report.outcome} in {report.when}")
-        elif report.when == "call":
-            self.passed.add(key)
+            reason = f"{report.outcome} in {report.when}"
+        else:
+            if report.when == "call":
+                self.passed.add(key)
+            return
+        self.explained.add(key)
+        self.problems.append(f"{label}: {reason}")
 
     def pytest_keyboard_interrupt(self, excinfo: pytest.ExceptionInfo[BaseException]) -> None:
         # pytest.exit() calls this hook too, and a subclass isn't Ctrl-C: only the exact type is.
@@ -130,12 +139,15 @@ class Tally:
     def verdict(self, exit_code: int) -> list[str]:
         """Every reason the run fails, each `<what failed>: <why>`; empty means it passes."""
         reasons = list(self.problems)
-        if exit_code != 0:
+        # pytest exits 1 because a test failed, which is already a reason; any other code, or a 1
+        # with no failed test, says something of its own.
+        if exit_code != 0 and not (exit_code == pytest.ExitCode.TESTS_FAILED and self.test_failed):
             reasons.append(f"pytest: exited {exit_code}")
         for name, keys in self.collected.items():
             if not keys:
                 reasons.append(f"{name}: collected nothing")
             reasons += [
-                f"{name}: {nodeid}: no passing call" for _, nodeid in sorted(keys - self.passed)
+                f"{name}: {nodeid}: no passing call"
+                for _, nodeid in sorted(keys - self.passed - self.explained)
             ]
         return reasons

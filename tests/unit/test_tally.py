@@ -80,6 +80,34 @@ def test_a_clean_run_has_no_reasons(tmp_path: Path) -> None:
     assert (code, tally.verdict(code), tally.interrupted) == (0, [], False)
 
 
+def test_an_exit_code_no_failed_test_explains_is_a_reason(tmp_path: Path) -> None:
+    directory = suite_at(tmp_path / "s")
+    tally = Tally({"s-v1": directory})
+    pytest_run(tally, str(directory))
+    assert tally.verdict(1) == ["pytest: exited 1"]
+
+
+@pytest.mark.parametrize(
+    ("source", "code"),
+    [
+        # A skip is no reason for pytest to exit 1, so one here has some other cause.
+        ("import pytest\n\ndef test_t():\n    pytest.skip('no')\n", 1),
+        # A failed test explains exit 1 and no other.
+        ("def test_t():\n    assert False\n", 3),
+    ],
+    ids=["skip", "other-code"],
+)
+def test_an_exit_code_is_kept_beside_a_reason_that_does_not_explain_it(
+    tmp_path: Path, source: str, code: int
+) -> None:
+    directory = tmp_path / "s"
+    directory.mkdir()
+    (directory / "test_kept.py").write_text(source)
+    tally = Tally({"s-v1": directory})
+    pytest_run(tally, str(directory))
+    assert f"pytest: exited {code}" in tally.verdict(code)
+
+
 def test_the_environment_is_restored_even_when_the_run_raises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

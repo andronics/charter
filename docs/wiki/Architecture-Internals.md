@@ -61,7 +61,8 @@ The suite reads the claimant's source and never imports it, except the modules i
    followed; every non-passing collection or test report; every test module or `Test*` class that yields no
    test, and every pytest collection warning; every deselection; every `pytest.exit()`; every plugin
    registered while tests run; and every passing call. The run passes only with pytest's exit code 0, no such report, no empty suite and a passing
-   call for every collected test. Each reason names its suite.
+   call for every collected test. Each reason names its suite. A reason another already explains isn't printed:
+   "no passing call" for a test with its own report, and pytest's exit code 1 when a test failed.
 
 Every failure is a `CharterError`, whose category gives the exit code; nothing is retried or cached. The
 command sets 130 itself, and only when pytest reported an exception of exactly `KeyboardInterrupt` or one
