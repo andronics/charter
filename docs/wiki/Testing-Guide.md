@@ -63,6 +63,13 @@ No test builds, installs or downloads anything:
   findings, and gets an entry in the harness's `CHECKS` (a test fails without one). The builder must still pass.
 - **End to end:** `tests/unit/suite/test_charter_v1.py` runs the real suite through `main()`. Its count of
   passed tests moves when the suite gains one.
+- **The inventory:** `tests/unit/suite/test_inventory.py` pins the suite's test node ids, and fails on a
+  `skip`, `xfail`, `importorskip` or parametrization in its source. A new or renamed test changes the list.
+- **charter itself:** `tests/unit/suite/test_self.py` runs the harness's checks, clause 7's import half
+  included, on this project, leaving clause 3 out until 1.0.0. After a meant change to `__all__` or an
+  exported signature, run `uv run python -m charter.suite.surface` and commit `charter-surface.json`.
+- **What is left to review:** a new known gap, pinned by a test, gets a line in
+  [the review checklist](https://github.com/andronics/charter/blob/main/docs/charter-v1-review.md).
 
 ## Writing tests
 

@@ -7,7 +7,7 @@ import inspect
 import os
 import re
 import sys
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, MutableMapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
@@ -83,7 +83,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SystemExit as done:  # --help or --version, already printed to stdout
         return done.code if isinstance(done.code, int) else 0
     try:
-        return _run(Path.cwd())
+        # The command is charter's setup function (clause 4): what the run reads of the
+        # process, it reads here and passes down.
+        return _run(Path.cwd(), os.environ)
     except KeyboardInterrupt:
         _report("charter: interrupted", None)
         return INTERRUPTED
@@ -99,7 +101,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
 
-def _run(cwd: Path) -> int:
+def _run(cwd: Path, environ: MutableMapping[str, str]) -> int:
     if sys.flags.optimize:
         # Every suite checks with assert, so each check would pass unrun.
         raise CharterError(
@@ -117,7 +119,7 @@ def _run(cwd: Path) -> int:
     if str(root) not in sys.path:
         sys.path.append(str(root))
     try:
-        return _run_suites(root, manifest)
+        return _run_suites(root, manifest, environ)
     finally:
         sys.path[:] = saved
         sys.modules.pop(_FIXTURES_MODULE, None)
@@ -128,7 +130,7 @@ def _same_directory(entry: str, directory: Path) -> bool:
     return os.path.realpath(entry or os.curdir) == os.path.realpath(directory)
 
 
-def _run_suites(root: Path, manifest: Manifest) -> int:
+def _run_suites(root: Path, manifest: Manifest, environ: MutableMapping[str, str]) -> int:
     suites = find_suites(manifest.contracts)
     arguments = pytest_args(suites, root)
     for (name, path), argument in zip(suites.items(), arguments, strict=False):
@@ -146,7 +148,7 @@ def _run_suites(root: Path, manifest: Manifest) -> int:
     fixtures = _load_fixtures(root)
     if fixtures:
         plugins += [fixtures, _PytestNames(fixtures, run)]
-    with without_environment(PYTEST_ENVIRONMENT):
+    with without_environment(environ, PYTEST_ENVIRONMENT):
         exit_code = int(pytest.main(arguments, plugins=plugins))
     if tally.interrupted:
         raise KeyboardInterrupt
@@ -192,17 +194,17 @@ def pytest_args(suites: dict[str, Path], root: Path) -> list[str]:
 
 
 @contextmanager
-def without_environment(names: Iterable[str]) -> Iterator[None]:
-    """Remove `names` from the environment for the block, then put back exactly what was there."""
-    saved = {name: os.environ.pop(name, None) for name in names}
+def without_environment(environ: MutableMapping[str, str], names: Iterable[str]) -> Iterator[None]:
+    """Remove `names` from `environ` for the block, then put back exactly what was there."""
+    saved = {name: environ.pop(name, None) for name in names}
     try:
         yield
     finally:
         for name, value in saved.items():
             if value is None:
-                os.environ.pop(name, None)
+                environ.pop(name, None)
             else:
-                os.environ[name] = value
+                environ[name] = value
 
 
 def _load_fixtures(root: Path) -> ModuleType | None:

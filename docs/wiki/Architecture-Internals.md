@@ -78,7 +78,8 @@ The suite reads the claimant's source, and imports it in four places only: the m
    the claimant (relative to the working directory, as pytest expands `$NAME` in it), `--noconftest`,
    `--confcutdir` the claimant (so pytest doesn't list every directory from `/` down to a suite),
    `--disable-plugin-autoload` and `-p no:cacheprovider`, with `PYTEST_ADDOPTS` and `PYTEST_PLUGINS` removed
-   from the environment for the call and restored after it. `pytest.ini` empties `norecursedirs`, so no
+   from the environment for the call and restored after it. `main` alone reads `os.environ`, and passes it
+   down: it is charter's one setup function. `pytest.ini` empties `norecursedirs`, so no
    subdirectory of a suite is skipped. The plugins are `charter._plugin`, the tally and the fixtures module.
    Python running with `-O` is refused before any of this: it strips every `assert`.
 7. **Verdict:** the tally records each collected test, by its file's place and node id (two suites outside
@@ -100,6 +101,14 @@ The schema interpreter reads the schema itself, so the manifest has one definiti
 type or dialect it doesn't implement, even one no manifest would reach. A `pattern` means what it means in
 ECMA-262: `$` is the end of the string, and constructs Python reads differently (`\d`, `\w`, `\s`, `\b`, any
 other escaped letter or digit, lookarounds, `.`) are refused.
+
+## charter's own claim
+
+charter claims `charter-v1` itself (`[tool.charter]`, with design record 0002 as its scope record). Its one
+setup function is `charter._cli:main`, and `charter-surface.json` holds its three exported names. The surface
+writer's `main` isn't listed: it is in `charter.suite`, which clauses 4 to 8 don't bind. A unit test runs the
+check functions on the project, all but clause 3's, because a 0.1.0 release would fail it; `python -m charter`
+runs every clause, so on charter it fails from 0.1.0 until 1.0.0.
 
 ## Design decisions
 

@@ -113,7 +113,8 @@ def test_the_environment_is_restored_even_when_the_run_raises(
 ) -> None:
     monkeypatch.setenv("PYTEST_ADDOPTS", "-x")
     monkeypatch.delenv("PYTEST_PLUGINS", raising=False)
-    with pytest.raises(RuntimeError), without_environment(("PYTEST_ADDOPTS", "PYTEST_PLUGINS")):
+    names = ("PYTEST_ADDOPTS", "PYTEST_PLUGINS")
+    with pytest.raises(RuntimeError), without_environment(os.environ, names):
         assert "PYTEST_ADDOPTS" not in os.environ
         os.environ["PYTEST_PLUGINS"] = "set during the run"
         raise RuntimeError

@@ -130,6 +130,8 @@ directory of the same name. A fixture that registers a pytest plugin while tests
 
 The suite is being built clause by clause: so far it passes a module that meets these, and says nothing of
 the other clauses of [the charter](https://github.com/andronics/charter/blob/main/docs/design/0001-module-charter.md).
+What the suite leaves to a reviewer, the known gaps included, is the
+[review checklist](https://github.com/andronics/charter/blob/main/docs/charter-v1-review.md).
 
 | Clause | Checked | Not seen |
 |---|---|---|
