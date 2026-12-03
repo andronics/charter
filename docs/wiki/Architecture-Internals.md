@@ -17,6 +17,9 @@ How charter works inside: for contributors, reviewers and AI assistants. User-fa
 | `charter/_manifest.py` | Finds the root, reads and validates `[tool.charter]`, contains `record` |
 | `charter/_discovery.py` | Suites by entry point, the claimant's package and its own suites |
 | `charter/suite/` | `charter-v1`'s suite: no tests in it yet |
+| `charter/suite/_source.py` | The source model charter-v1's checks share: findings, the package's files, import aliases, `TYPE_CHECKING` blocks, setup functions |
+
+The suite reads the claimant's source and never imports it, except the modules its manifest's `setup` entries name. Files are listed with `rglob`, not `pkgutil`, so a directory without `__init__.py` and `__main__.py` are checked too, and the claimant's own suite subpackages are left out. Names resolve per scope through the file's imports (`import os as o` makes `o.environ` read as `os.environ`). A setup function is exempt only in its body: its decorators and default arguments run at import, so they're checked like any other code.
 
 ## Data flow
 

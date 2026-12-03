@@ -76,3 +76,56 @@ directory or a single module doesn't count.
 ### "schema: unsupported keyword ..." (or "dialect", "type", "pattern")
 
 The kit's own schema uses something its interpreter doesn't implement. This is a bug in the kit: report it.
+
+The charter-v1 suite reads the claimant's source and its `setup` entries. These messages fail a test:
+
+### "PACKAGE: no Python source under ..."
+
+The package directory has no `.py` file outside its own suite subpackages. Check that the project's name
+matches its package.
+
+### "....py: unreadable source: ..." or "....py: not valid Python: ..."
+
+A file in the package, or a directory on the way to it, can't be read or doesn't parse with this Python. The
+message ends with the reason. Fix or remove the file: the suite checks every `.py` under the package, imported
+or not, through directory symlinks.
+
+### "'...': a setup function is named package.module:qualified.name"
+
+A `setup` entry lacks the `:` or either side of it. Write it as `settings:Settings.resolve`.
+
+### "'...': \_\_main\_\_ is read, never imported, so it has no setup function"
+
+Move the function out of `__main__.py` into a module and list it there.
+
+### "'...': cannot import ...: ..."
+
+The module the entry names raised, exited or skipped on import. The message ends with its error.
+
+### "'...': ... has no attribute '...'" or "'...': looking up '...' on ... raised ..."
+
+The entry names something that isn't there, or a `__getattr__` raised while looking for it. Check the
+spelling against the code.
+
+### "'...': not a function but ..." or "'...': a lambda has no body to exempt; use def"
+
+A setup function is a `def`: a function, method, classmethod, staticmethod or property getter. Not a class,
+an instance or a lambda.
+
+### "'...': the def at ...:N is hidden by a decorator without functools.wraps"
+
+A decorator replaced the function with its own wrapper, so the suite can't tell which body to exempt. Add
+`@functools.wraps(function)` to the wrapper.
+
+### "'...': wrapper loop when unwrapping ..." or "'...': more than 100 wrappers"
+
+The function's `__wrapped__` chain loops or doesn't end. Fix the decorator that sets it.
+
+### "'...': defined outside the package's source, in ..."
+
+The entry names a function from another package, such as one re-exported from the standard library. Only
+the module's own functions can be setup functions.
+
+### "'...': no def NAME at ...:N"
+
+The source changed after the module was imported, so the function's line no longer matches. Run again.
