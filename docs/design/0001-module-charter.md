@@ -492,3 +492,4 @@ merits, and nothing said what an addition had to be.
 | 2026-12-03 | Part 2, the suite: the runner passes suite directories to pytest, not `--pyargs` names, and reads none of the claimant's pytest configuration or conftest files ([0002](0002-python-kit.md)). |
 | 2026-12-03 | Part 2, subjects: a role contract's fixtures come from the claimant's `tests/charter_fixtures.py`, not its `conftest.py`. |
 | 2026-12-03 | Clause 9: the runner fails unless every collected test of every claimed suite passed, not only on a skip, and when two distributions offer one suite. |
+| 2026-12-03 | Clause 1: the suite also fails a `setup` entry that doesn't name a function of the module, which clauses 4, 5 and 7 need in order to exempt it. |
