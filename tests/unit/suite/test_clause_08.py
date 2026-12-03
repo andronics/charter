@@ -233,7 +233,7 @@ def test_a_declared_dependency_is_mapped_to_its_import_names(
             ("pyyaml; extra == 'yaml'",),
             {},
             "import yaml\n",
-            "`yaml`: no installed distribution provides it; `pyyaml`, `unmapped`: declared",
+            "`yaml`: no installed distribution provides it; `pyyaml`, `unmapped` declared but not",
         ),
         (
             # An editable install's directory isn't its own: another top level there is undeclared.
@@ -287,7 +287,82 @@ def test_an_editable_install_that_cant_be_read_maps_its_own_name_only(
     """Read as far as it goes: nothing it should have named passes, and nothing breaks."""
     patch = {**declaring("sibling"), **installed("sibling", "_sibling.pth"), **files}
     passes({**patch, OTHER: "import sibling\n"})
-    violates(8, {**patch, OTHER: "import sibling_pkg\n"}, "`sibling`: declared")
+    violates(8, {**patch, OTHER: "import sibling_pkg\n"}, "`sibling` installed, but")
+
+
+def test_an_unread_dependency_answers_to_its_name_in_any_case() -> None:
+    passes({**declaring("PyQt6; extra == 'qt'"), OTHER: "import PyQt6\n"})
+
+
+# A repository root: a flat layout, with the helpers beside the package that no one imports.
+FLAT = {
+    "sibling/pyproject.toml": "",
+    "sibling/sibling_pkg/__init__.py": "",
+    "sibling/sibling_mod.py": "",
+    "sibling/tests/__init__.py": "",
+    "sibling/scripts/tool.py": "",
+    "sibling/setup.py": "",
+}
+
+
+@pytest.mark.parametrize("helper", ["tests", "scripts", "setup"])
+def test_a_flat_editable_install_provides_its_packages_not_its_helpers(helper: str) -> None:
+    patch = {
+        **declaring("sibling"),
+        **installed("sibling", "_sibling.pth"),
+        "site/_sibling.pth": "../sibling\n",
+        **FLAT,
+    }
+    passes({**patch, OTHER: "import sibling_pkg\nimport sibling_mod\n"})
+    violates(8, {**patch, OTHER: f"import {helper}\n"}, f"`{helper}`")
+
+
+@pytest.mark.parametrize("name", ["tests", "scripts", "src", "docs"])
+def test_the_modules_own_editable_install_provides_nothing_but_itself(name: str) -> None:
+    own = {
+        f"site/{PACKAGE}-1.0.0.dist-info/RECORD": f"_{PACKAGE}.pth,,\n",
+        f"site/_{PACKAGE}.pth": "..\n",
+        "tests/__init__.py": "",
+        "scripts/tool.py": "",
+    }
+    violates(8, {**own, OTHER: f"import {name}\n"}, f"`{name}`")
+
+
+@pytest.mark.parametrize(
+    ("pth", "module", "text"),
+    [
+        (
+            "_sibling.pth",
+            "_sibling",
+            "from editables.redirector import RedirectingFinder as F\n\nF.install()\n"
+            "F.map_module('sibling_pkg', '/x/sibling_pkg/__init__.py')\n"
+            "F.map_module('sibling_mod', '/x/sibling_mod.py')\n",
+        ),
+        (
+            "sibling-editable.pth",
+            "_sibling_editable_loader",
+            "def install(*args: object) -> None:\n    pass\n\n\n"
+            "install(\n    {'sibling_pkg', 'sibling_mod'},\n    '/build',\n    ['ninja'],\n"
+            "    False,\n)\n",
+        ),
+        (
+            "_sibling_editable.pth",
+            "_sibling_editable",
+            "install({'sibling_pkg': '/x/__init__.py', 'sibling_pkg.sub': '/x/sub.py'},"
+            " {'sibling_mod.so': '/w/m.so', 'sibling_mod': '/w/m'}, None, False, True)\n",
+        ),
+    ],
+    ids=["editables", "meson-python", "scikit-build-core"],
+)
+def test_an_editable_redirector_is_read(pth: str, module: str, text: str) -> None:
+    patch = {
+        **declaring("sibling"),
+        **installed("sibling", pth, f"{module}.py"),
+        f"site/{pth}": f"import {module}; {module}.install()\n",
+        f"site/{module}.py": text,
+    }
+    passes({**patch, OTHER: "import sibling_pkg\nimport sibling_mod\n"})
+    violates(8, {**patch, OTHER: "import requests\n"}, "`requests`")
 
 
 def test_a_requirement_whose_name_cant_be_read_is_ignored() -> None:
@@ -319,8 +394,43 @@ def test_a_declared_dependency_that_isnt_installed_is_found() -> None:
             },
             "`other` depends back",
         ),
+        (
+            {
+                **installed(
+                    "demo-dep", f"{DEPENDENCY}/__init__.py", requires=("middle[Plug.Ins]",)
+                ),
+                **installed(
+                    "middle", "middle/__init__.py", requires=("demo-module; extra == 'plug-ins'",)
+                ),
+            },
+            "demo-dep -> middle -> demo-module",
+        ),
+        (
+            {
+                **declaring("other[plugins]; extra == 'all'"),
+                **installed(
+                    "other", "other/__init__.py", requires=("demo-module; extra == 'plugins'",)
+                ),
+            },
+            "`other` depends back",
+        ),
+        (
+            installed(
+                "demo-dep",
+                f"{DEPENDENCY}/__init__.py",
+                requires=("demo-module; python_version >= '3' or extra == 'x'",),
+            ),
+            "demo-dep -> demo-module",
+        ),
     ],
-    ids=["direct", "through-another", "from-an-extra"],
+    ids=[
+        "direct",
+        "through-another",
+        "from-an-extra",
+        "through-a-requested-extra",
+        "requested-from-the-start",
+        "not-only-an-extra",
+    ],
 )
 def test_a_dependency_that_depends_back_on_the_module_is_found(
     patch: dict[str, str | None], fragment: str
@@ -336,10 +446,16 @@ def test_a_dependency_that_depends_back_on_the_module_is_found(
             **installed("demo-dep", f"{DEPENDENCY}/__init__.py", requires=("loop",)),
             **installed("loop", "loop/__init__.py", requires=("demo-dep",)),
         },
+        {
+            **installed("demo-dep", f"{DEPENDENCY}/__init__.py", requires=("middle[other]",)),
+            **installed(
+                "middle", "middle/__init__.py", requires=("demo-module; extra == 'plugins'",)
+            ),
+        },
         # Not installed, so not followed: a cycle through it isn't seen.
         installed("demo-dep", f"{DEPENDENCY}/__init__.py", requires=("absent",)),
     ],
-    ids=["extra-gated", "loop-among-dependencies", "known-gap-not-installed"],
+    ids=["extra-gated", "loop-among-dependencies", "other-extra", "known-gap-not-installed"],
 )
 def test_what_isnt_a_cycle_back_to_the_module_passes(patch: dict[str, str | None]) -> None:
     passes(patch)

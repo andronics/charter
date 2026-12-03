@@ -48,7 +48,10 @@ def _clause_07(root: Path, manifest: Manifest, project: Project) -> list[Finding
 
 
 def _clause_08(root: Path, manifest: Manifest, project: Project) -> list[Finding]:
-    return clause_08.check_project(root, project, project_sources(project))
+    return [
+        *clause_08.check_dependencies(root, project, project_sources(project)),
+        *clause_08.check_cycles(root, project),
+    ]
 
 
 CHECKS: dict[int, Check] = {

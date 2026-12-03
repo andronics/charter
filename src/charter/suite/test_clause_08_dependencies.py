@@ -3,16 +3,19 @@
 Allowed are the standard library, the module itself and what its distribution declares in
 `Requires-Dist`, every extra included; never a kit or a suite. An import name is mapped to the
 installed distributions that provide it by `packages_distributions()`, and by each declared
-distribution's files and top-level `.pth` files (an editable install). A namespace package passes
-if any of its providers is declared. Every undeclared import is reported; a name no installed
-distribution provides passes only as the normalised name of a declared one that can't be read (not
-installed, or recording no files), the one name known without it. A declared requirement without a
-marker must be installed.
+distribution's files and top-level `.pth` files (an editable install: a directory's importable
+packages and modules, less a repository root's helpers such as `tests`, or the names a
+setuptools, editables, meson-python or scikit-build-core redirector maps). The module's own
+`.pth` gives nothing: the module is its package. A namespace package passes if any of its
+providers is declared. Every undeclared import is reported; a name no installed distribution
+provides passes only as the normalised name of a declared one that can't be read (not installed,
+or naming nothing the suite reads), the one name known without it. A declared requirement without
+a marker must be installed.
 
 No declared dependency may depend back on the module, through `Requires-Dist` at any depth, except
-through an edge only an extra brings. A distribution that isn't installed isn't followed. Not seen:
-an import by call of a name that is relative or computed. `TYPE_CHECKING` blocks are exempt. That
-the record names each dependency is left to review.
+through an edge that only an extra nobody on the path requests brings. A distribution that isn't
+installed isn't followed. Not seen: an import by call of a name that is relative or computed.
+`TYPE_CHECKING` blocks are exempt. That the record names each dependency is left to review.
 """
 
 import ast
@@ -45,6 +48,18 @@ _KIT = "charter"
 _STANDARD = sys.stdlib_module_names | {"__main__"}
 _INSTALLER_DIRECTORIES = ("..", "__pycache__")
 _INSTALLER_SUFFIXES = (".dist-info", ".data", ".egg-info")
+# What marks a directory as a repository root, and the helpers there that aren't the distribution's:
+# setuptools' flat-layout exclusions.
+_ROOT_MARKERS = ("pyproject.toml", "setup.py", "setup.cfg")
+_ROOT_HELPERS = frozenset(
+    {
+        *("benchmark", "benchmarks", "bin", "build", "changelog", "ci", "conftest", "debian"),
+        *("dist", "doc", "docs", "documentation", "env", "example", "examples", "exercise"),
+        *("exercises", "fabfile", "htmlcov", "manpages", "news", "newsfragments", "noxfile"),
+        *("python", "requirements", "scripts", "setup", "site", "site_scons", "src", "tasks"),
+        *("test", "tests", "tools", "unit_test", "unit_tests", "util", "utils", "venv"),
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -53,7 +68,8 @@ class Dependencies:
 
     Distributions are by normalised name. `providers` maps a top-level import name to every
     installed distribution known to provide it; `unread` holds the declared distributions that
-    provide no name it knows of, by the name each requirement gives.
+    provide no name it knows of, by the name each requirement gives, and `missing` those of them
+    that aren't installed.
     """
 
     declared: frozenset[str] = frozenset()
@@ -61,10 +77,14 @@ class Dependencies:
     # Normalised name -> the name to show: as installed, or for `unread` as required.
     names: Mapping[str, str] = field(default_factory=dict)
     unread: Mapping[str, str] = field(default_factory=dict)
+    missing: frozenset[str] = frozenset()
 
 
-def top_levels(found: Distribution) -> frozenset[str]:
-    """The top-level import names a distribution's files give, through a top-level `.pth` too."""
+def top_levels(found: Distribution, editable: bool = True) -> frozenset[str]:
+    """The top-level import names a distribution's files give, through a top-level `.pth` too.
+
+    With `editable` false, a `.pth` gives nothing.
+    """
     names: set[str] = set()
     for file in found.files or ():
         parts = file.parts
@@ -74,7 +94,8 @@ def top_levels(found: Distribution) -> frozenset[str]:
         if len(parts) > 1:
             names.add(top)
         elif file.suffix == ".pth":  # only at the top does site read it: an editable install
-            names |= _pth_names(found, file)
+            if editable:
+                names |= _pth_names(found, file)
         else:
             module = inspect.getmodulename(top)
             if module:
@@ -102,26 +123,59 @@ def _pth_names(found: Distribution, file: PackagePath) -> set[str]:
 
 
 def _directory_names(directory: Path) -> set[str]:
+    """The packages and modules importable from a directory a `.pth` adds.
+
+    At a repository root (a flat layout) only regular packages and modules count, less the helpers
+    setuptools leaves out of one, so `tests` or `scripts` beside the package isn't provided.
+    """
     try:
         entries = list(os.scandir(directory))
     except OSError:
         return set()
-    return {
-        name
-        for name in (
-            entry.name if entry.is_dir() else inspect.getmodulename(entry.name) for entry in entries
-        )
-        if name and name.isidentifier()
-    }
+    root = any((directory / marker).is_file() for marker in _ROOT_MARKERS)
+    names = set()
+    for entry in entries:
+        if entry.is_dir():
+            name: str | None = entry.name
+            if root and not (Path(entry.path) / "__init__.py").is_file():
+                continue
+        else:
+            name = inspect.getmodulename(entry.name)
+        if not name or not name.isidentifier():
+            continue
+        if root and (name in _ROOT_HELPERS or name.startswith("_")):
+            continue
+        names.add(name)
+    return names
 
 
 def _finder_names(path: Path) -> set[str]:
-    """The top levels a setuptools editable finder maps: its literal `MAPPING` and `NAMESPACES`."""
+    """The top levels an editable redirector maps, from the literals its installer writes.
+
+    setuptools: `MAPPING` and `NAMESPACES`. editables: `F.map_module("name", path)`.
+    meson-python: `install({"name", ...}, ...)`. scikit-build-core: `install({"name": path},
+    {"name": path}, ...)`.
+    Any other finder names nothing, and its distribution answers to its own name only.
+    """
     try:
         tree = ast.parse(path.read_bytes())
     except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
         return set()
     names: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        function = (
+            node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+        )
+        if function == "map_module":
+            names |= _strings(node.args[:1])
+        elif function == "install":
+            for argument in node.args[:2]:
+                if isinstance(argument, ast.Set):
+                    names |= _strings(argument.elts)
+                elif isinstance(argument, ast.Dict):
+                    names |= _strings(argument.keys)
     for node in tree.body:
         target, value = (
             (node.targets[0], node.value)
@@ -135,12 +189,17 @@ def _finder_names(path: Path) -> set[str]:
             and target.id in ("MAPPING", "NAMESPACES")
             and isinstance(value, ast.Dict)
         ):
-            names |= {
-                key.value.split(".")[0]
-                for key in value.keys
-                if isinstance(key, ast.Constant) and isinstance(key.value, str)
-            }
+            names |= _strings(value.keys)
     return names
+
+
+def _strings(nodes: Iterable[ast.expr | None]) -> set[str]:
+    """The top level of each string literal among `nodes`."""
+    return {
+        node.value.split(".")[0]
+        for node in nodes
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value
+    }
 
 
 def dependencies(project: Project) -> Dependencies:
@@ -155,12 +214,15 @@ def dependencies(project: Project) -> Dependencies:
     own = project.distribution.metadata["Name"]
     declared = {normalised(own): own}
     declared |= {r.key: r.name for r in declared_requirements(project)}
+    missing = set()
     for key, written in declared.items():
         try:
             found = distribution(written)
         except PackageNotFoundError:
+            missing.add(key)
             continue
-        for name in top_levels(found):
+        # Its own editable .pth may add the whole repository: the module is its package alone.
+        for name in top_levels(found, editable=key != normalised(own)):
             providers.setdefault(name, set()).add(key)
         names.setdefault(key, found.metadata["Name"] or written)
     provided = {key for each in providers.values() for key in each}
@@ -174,6 +236,7 @@ def dependencies(project: Project) -> Dependencies:
             for key, written in declared.items()
             if key not in provided and key != normalised(own)
         },
+        missing=frozenset(missing),
     )
 
 
@@ -234,13 +297,20 @@ def _refused(
         return f"imports `{top}`, from {listed}: not the standard library or a declared dependency"
     # Nothing installed provides it: of a declared distribution that can't be read, only the
     # distribution's own name is known, so any other name is reported rather than trusted.
-    if top in known.unread:
+    if normalised(top) in known.unread:
         return None
     message = f"imports `{top}`: no installed distribution provides it"
-    if known.unread:
+    absent = [name for key, name in known.unread.items() if key in known.missing]
+    opaque = [name for key, name in known.unread.items() if key not in known.missing]
+    if absent:
         message += (
-            f"; {_listed(known.unread.values())}: declared, but can't be read, so only each one's"
-            " own name passes; install it"
+            f"; {_listed(absent)} declared but not installed, so only their own names pass:"
+            " install them"
+        )
+    if opaque:
+        message += (
+            f"; {_listed(opaque)} installed, but naming nothing the suite reads (an editable"
+            " finder it doesn't know?), so only their own names pass"
         )
     return message
 
@@ -296,9 +366,13 @@ def check_cycles(root: Path, project: Project) -> list[Finding]:
 
 
 def _path_back(start: Requirement, own: str) -> list[str] | None:
-    """The shortest chain of requirements from `start` to `own`, not through an extra's edge."""
+    """The shortest chain of requirements from `start` to `own`.
+
+    An edge an extra gates is followed only when the requirement that led there requests it.
+    """
     pending: deque[list[Requirement]] = deque([[start]])
-    seen = {start.key}
+    # Each distribution with the extras it was reached with: new extras may open new edges.
+    seen: dict[str, frozenset[str]] = {start.key: start.extras}
     while pending:
         chain = pending.popleft()
         try:
@@ -306,34 +380,30 @@ def _path_back(start: Requirement, own: str) -> list[str] | None:
         except PackageNotFoundError:
             continue  # not installed, so not followed
         for requirement in requirements(found):
-            if requirement.extra_gated or requirement.key in seen:
+            if not requirement.active(chain[-1].extras):
                 continue
             if requirement.key == own:
                 return [r.name for r in (*chain, requirement)]
-            seen.add(requirement.key)
+            before = seen.get(requirement.key)
+            if before is not None and requirement.extras <= before:
+                continue
+            seen[requirement.key] = (before or frozenset()) | requirement.extras
             pending.append([*chain, requirement])
     return None
 
 
-def check_project(root: Path, project: Project, sources: Sequence[SourceFile]) -> list[Finding]:
-    """Every clause 8 finding: imports, uninstalled declarations and cycles."""
+def check_dependencies(
+    root: Path, project: Project, sources: Sequence[SourceFile]
+) -> list[Finding]:
+    """Uninstalled declarations and every import: what the shipped test and the harness run."""
     imports = check_imports(
         sources, project.package, project.suite_packages, installed_suites(), dependencies(project)
     )
-    return [*check_installed(root, project), *imports, *check_cycles(root, project)]
+    return [*check_installed(root, project), *imports]
 
 
 def test_every_import_is_allowed(project_root: Path, project: Project) -> None:
-    findings = [
-        *check_installed(project_root, project),
-        *check_imports(
-            project_sources(project),
-            project.package,
-            project.suite_packages,
-            installed_suites(),
-            dependencies(project),
-        ),
-    ]
+    findings = check_dependencies(project_root, project, project_sources(project))
     assert not findings, "\n".join(map(str, findings))
 
 

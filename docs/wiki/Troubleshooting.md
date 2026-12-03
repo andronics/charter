@@ -256,8 +256,12 @@ Add the one you use to `[project] dependencies` and name it, with its reason, in
 ### "...: clause 8: imports `...`: no installed distribution provides it"
 
 Nothing installed provides the name. Declare and install the dependency. If the message goes on to name
-declared dependencies that can't be read, one of them may provide it: one an extra or a marker left out
-answers only to its own name, so install it (`uv sync --all-extras`) and its import names are read.
+declared dependencies that can't be read, one of them may provide it, and each answers only to its own
+name. One "declared but not installed" was left out by an extra or a marker: install it
+(`uv sync --all-extras`) and its import names are read. One "installed, but naming nothing the suite
+reads" is usually an editable install through a finder the suite doesn't know: install it as a wheel
+where the suite runs, or import it by its distribution's name. For a package beside `tests` or
+`scripts` at an editable repository root, give it an `__init__.py`.
 
 ### "...: clause 8: declares `...`, which isn't installed: ..."
 
@@ -267,7 +271,8 @@ Run `uv sync`.
 ### "...: clause 8: `...` depends back on `...`: A -> B -> ..."
 
 A declared dependency requires the module, directly or through the chain shown, so the two are one release.
-Move what both need below them both. A requirement only an extra brings (`; extra == "..."`) isn't followed.
+Move what both need below them both. A requirement only an extra brings (`; extra == "..."`) is followed
+only when the requirement leading to it asks for that extra (`middle[plugins]`).
 
 ### "...: clause 8: imports `...`: nothing depends at run time on a kit" (or "a suite")
 
