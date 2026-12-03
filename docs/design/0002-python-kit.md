@@ -483,3 +483,6 @@ All four are decided as recommended (2026-12-03).
 |---|---|
 | 2026-12-03 | Approved, with its open questions decided as recommended. |
 | 2026-12-03 | Decision 2: in the schema's `if`, `contracts` is also `"type": "array"` and `contains` `"type": "string"`, unlike the sketch. Without them a `contracts` that is not an array, or holds a non-string, was also told `'record' is required`. No verdict changes. |
+| 2026-12-03 | Decision 11: the fixtures module is also `invalid` with a function marked `@pytest.hookimpl` under any name (pluggy registers `specname=` hooks too), and a reserved name counts through `@pytest.fixture(name=...)`. As written, either let a hook or a reserved fixture through. |
+| 2026-12-03 | Fixtures: `subject` turns any `BaseException` but `KeyboardInterrupt` from the import into a failure, so a `pytest.exit()` or skip there fails its tests instead of ending or skipping the run. A `CharterError` from finding the project lazily, in the `project` fixture, exits with its category (4 or 3), as the table has it, not 1. |
+| 2026-12-03 | Decision 13: each reason reads `<what failed>: <why>`, as decision 14 asks, not as the sketch words it. A test module calling `sys.exit()` on import is a pytest internal error (exit 3), not a collection report; the exit code fails it. |
