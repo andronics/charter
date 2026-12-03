@@ -1,6 +1,7 @@
 """Suites by entry point, the claimant's package, and the suites it publishes itself."""
 
 import re
+import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from importlib.metadata import (
@@ -62,7 +63,10 @@ def _suite_directory(contract: str, offer: EntryPoint) -> Path:
         if error.name and f"{name}.".startswith(f"{error.name}."):
             raise NotFoundError(f"suite {contract}: no package {name!r}") from error
         raise CharterError(f"suite {contract}: importing the parent of {name}: {error}") from error
-    except Exception as error:
+    except KeyboardInterrupt:
+        raise
+    except BaseException as error:
+        # SystemExit(0) would look like a pass, and a pytest skip is a BaseException too.
         raise CharterError(
             f"suite {contract}: importing the parent of {name}: {type(error).__name__}: {error}"
         ) from error
@@ -83,8 +87,18 @@ def find_project(root: Path) -> Project:
         raise InvalidError(f"{path}: no [project] name")
     package = re.sub(r"[-_.]+", "_", name.lower())
     hint = "run: uv sync; the package's import name must match the project's name"
+    if package in sys.stdlib_module_names:
+        raise NotFoundError(
+            f"subject: {package!r} is a standard library name",
+            hint="rename the project and its package",
+        )
     spec = find_spec(package)
-    if spec is None or spec.submodule_search_locations is None:
+    # A namespace package, such as a stray directory in the working directory, has no __init__.
+    if (
+        spec is None
+        or spec.submodule_search_locations is None
+        or not Path(spec.origin or "").name.startswith("__init__.")
+    ):
         raise NotFoundError(f"subject: no installed package {package!r}", hint=hint)
     try:
         installed = distribution(name)

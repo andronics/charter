@@ -149,3 +149,62 @@ def test_a_project_without_a_name_is_invalid(tmp_path: Path, text: str) -> None:
 def test_the_project_type_is_exported() -> None:
     assert "Project" in charter.__all__
     assert charter.__all__ == ["CharterError", "Manifest", "Project"]
+
+
+@pytest.mark.parametrize(
+    "modules", [{"bare/mod.py": ""}, {"bare/__init__/keep": ""}], ids=["files", "odd"]
+)
+def test_a_namespace_directory_is_not_the_subject(
+    install: Install, tmp_path: Path, modules: dict[str, str]
+) -> None:
+    # Any stray directory on sys.path, the working directory included, imports as one.
+    install("bare", modules=modules)
+    with pytest.raises(NotFoundError, match="package 'bare'"):
+        find_project(claimant(tmp_path, "bare"))
+
+
+@pytest.mark.parametrize("name", ["logging", "sys", "Secrets"])
+def test_a_standard_library_name_is_not_the_subject(
+    install: Install, tmp_path: Path, name: str
+) -> None:
+    # The standard library would answer for it, installed or not.
+    install(name, modules={f"{name.lower()}/__init__.py": ""})
+    with pytest.raises(NotFoundError, match=f"{name.lower()!r} is a standard library name"):
+        find_project(claimant(tmp_path, name))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "raise SystemExit(0)\n",
+        "raise SystemExit(3)\n",
+        "import pytest\npytest.skip('not here', allow_module_level=True)\n",
+        "raise BaseException('stop')\n",
+    ],
+    ids=["exit-0", "exit-3", "pytest-skip", "base-exception"],
+)
+def test_a_suites_parent_cannot_end_or_skip_the_run(install: Install, source: str) -> None:
+    install(
+        "definer",
+        suites={"demo-v1": "leaving.suite"},
+        modules={"leaving/__init__.py": source, "leaving/suite/__init__.py": ""},
+    )
+    # BaseException, so that an escape fails this test instead of ending or skipping it.
+    try:
+        find_suites(("demo-v1",))
+    except BaseException as error:
+        caught = error
+    assert isinstance(caught, charter.CharterError), repr(caught)
+    assert caught.category == "failed"
+    assert "leaving" in str(caught)
+    assert caught.__cause__ is not None
+
+
+def test_an_interrupt_while_importing_a_suites_parent_is_not_swallowed(install: Install) -> None:
+    install(
+        "definer",
+        suites={"demo-v1": "stopped.suite"},
+        modules={"stopped/__init__.py": "raise KeyboardInterrupt\n"},
+    )
+    with pytest.raises(KeyboardInterrupt):
+        find_suites(("demo-v1",))

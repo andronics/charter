@@ -28,7 +28,8 @@ The runner that joins these steps isn't built yet. The pieces it will call:
 3. **Suites** (`find_suites`): each claimed identifier is looked up in the `charter.suites` entry-point group
    and its directory found with `importlib.util.find_spec`, which imports the suite's parents, not the suite.
 4. **Subject** (`find_project`): `[project] name`, lower-cased with runs of `-`, `_` and `.` made `_`, names
-   the import package, which is found without importing it.
+   the import package, which is found without importing it. It must have an `__init__` and not carry a
+   standard library name.
 
 Every failure is a `CharterError`; nothing is retried or cached.
 

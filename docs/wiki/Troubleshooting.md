@@ -13,6 +13,10 @@ yet.
 
 Run from inside the project.
 
+### "...: cannot be read: ..."
+
+`pyproject.toml` couldn't be opened. The message ends with the system's reason, such as permissions.
+
 ### "...: not valid TOML: ..."
 
 `pyproject.toml` can't be parsed, or isn't UTF-8. The message ends with the parser's reason.
@@ -51,17 +55,23 @@ The entry point names a package that isn't there. Run `uv sync`; if it persists,
 
 ### "suite NAME: importing the parent of ...: ..."
 
-The package that holds the suite raised on import. The message ends with its error; for a project that
+The package that holds the suite raised, exited or skipped on import. The message ends with its error; for a project that
 publishes its own suite, that is its own package.
 
 ### "...: no [project] name"
 
 Add `name` under `[project]` in `pyproject.toml`.
 
+### "subject: '...' is a standard library name"
+
+The project is named after a standard library module, which would answer in its place. Rename the project and
+its package.
+
 ### "subject: no installed package '...'" or "subject: no installed distribution '...'"
 
 Run `uv sync`. The package's import name must be the project's name, lower-cased, with `-`, `_` and `.` as
-`_`: `foo-bar` is imported as `foo_bar`.
+`_`: `foo-bar` is imported as `foo_bar`. It must be a regular package, with an `__init__.py`: a bare
+directory or a single module doesn't count.
 
 ### "schema: unsupported keyword ..." (or "dialect", "type", "pattern")
 
