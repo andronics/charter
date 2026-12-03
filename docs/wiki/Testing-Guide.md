@@ -37,6 +37,19 @@ No test builds, installs or downloads anything:
   development dependency only) over one corpus of manifests. A new schema keyword needs a case that fails
   without it.
 
+### Testing a clause of `charter-v1`
+
+- **The conforming claimant:** `tests/unit/suite/builder.py` writes a module that meets the charter from string
+  literals: `pyproject.toml`, scope record, surface snapshot, `src/` package and hand-written dist-info. No
+  violating source is committed: a test patches a file by its path.
+- **The harness:** `tests/unit/suite/harness.py`. `violates(clause, patch, fragment)` requires that clause's
+  check to report the fragment and every other to stay clean. `passes(patch)` requires no finding at all, for
+  what only looks like a violation and for known gaps, whose test names say what is missed.
+- **A new clause module** `src/charter/suite/test_clause_NN_*.py` keeps its check in a pure function returning
+  findings, and gets an entry in the harness's `CHECKS` (a test fails without one). The builder must still pass.
+- **End to end:** `tests/unit/suite/test_charter_v1.py` runs the real suite through `main()`. Its count of
+  passed tests moves when the suite gains one.
+
 ## Writing tests
 
 - Every behaviour change needs a test that fails without it. A bug fix starts with the failing test.

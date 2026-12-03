@@ -21,7 +21,9 @@ How charter works inside: for contributors, reviewers and AI assistants. User-fa
 | `charter/_cli.py` | `main()`: the flags, the run, the isolated pytest call and the exit code |
 | `charter/__main__.py` | One line: `raise SystemExit(main())` |
 | `charter/pytest.ini` | The only pytest configuration a run reads: `xfail_strict`, and a summary of every non-pass |
-| `charter/suite/` | `charter-v1`'s suite: no tests in it yet |
+| `charter/suite/` | `charter-v1`'s suite: one test module per clause, each asserting that a pure function's list of findings is empty |
+| `charter/suite/test_clause_01_record.py` | Clause 1: the scope record exists, each `setup` entry resolves |
+| `charter/suite/test_clause_07_lifecycle.py` | Clause 7's source half: `__del__` and `atexit` |
 | `charter/suite/_source.py` | The source model charter-v1's checks share: findings, the package's files, import aliases, `TYPE_CHECKING` blocks, setup functions |
 
 The suite reads the claimant's source and never imports it, except the modules its manifest's `setup` entries name. Files are listed by walking the package with `os.scandir`, following directory symlinks and visiting each real directory once, not with `pkgutil`, so a directory without `__init__.py` and `__main__.py` are checked too, and the claimant's own suite subpackages are left out. Names resolve per scope through the file's imports (`import os as o` makes `o.environ` read as `os.environ`). A setup function is exempt only in its body: its decorators and default arguments run at import, so they're checked like any other code.

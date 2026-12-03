@@ -15,6 +15,9 @@ Progress on [0001](docs/design/0001-module-charter.md), in order:
 - [ ] Prove the kit on a scratch module rendered from the templates
 - [ ] Suite: a check for each clause, then an adversarial review (of the runner too: its
   second round of review fixes wasn't reviewed again)
+  - [x] Foundation: conforming claimant builder and harness (`tests/unit/suite/`)
+  - [x] Clause 1; clause 7, source half
+  - [ ] Clause 7, import half; clauses 2 (with the `charter-surface.json` format), 3, 4, 5, 6 and 8
 - [ ] Replace every `<!-- guidance -->` comment in docs/wiki/ (a Release PR is blocked until then)
 - [ ] Rehearsal release 0.1.0 (maintainer)
 - [ ] First modules (secrets, settings), then 1.0.0 (maintainer)

@@ -6,6 +6,7 @@ decision 18). Only resolving a setup function imports, and only the module the m
 
 import ast
 import importlib
+import importlib.util
 import inspect
 import os
 from collections.abc import Iterable, Sequence
@@ -14,6 +15,7 @@ from functools import cached_property
 from pathlib import Path
 from types import FunctionType, MethodType
 
+from charter._discovery import Project
 from charter._errors import InvalidError
 
 type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
@@ -234,6 +236,14 @@ def list_sources(package_dir: Path, package: str, exclude: Iterable[str] = ()) -
     if not sources:
         raise SourceError(f"{package}: no Python source under {package_dir}")
     return sources
+
+
+def project_sources(project: Project) -> list[SourceFile]:
+    """The claimant's source, as clauses 4 to 8 bind it: without the suites it publishes."""
+    spec = importlib.util.find_spec(project.package)  # found, not imported
+    if spec is None or spec.origin is None:
+        raise SourceError(f"{project.package}: no installed package")
+    return list_sources(Path(spec.origin).parent, project.package, project.suite_packages)
 
 
 def _python_files(package_dir: Path) -> list[Path]:
