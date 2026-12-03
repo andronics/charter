@@ -7,12 +7,18 @@ says nothing about these. Cite a line by its id; an id is `R<clause>.<n>`.
 ## 1. Scope record and manifest
 
 - [ ] **R1.1** The scope record gives the module one reason to change.
+- [ ] **R1.2** The record says what the module owns, what it doesn't and what its setup functions are.
 
 ## 2. Small public surface
 
 - [ ] **R2.1** Behaviour the module's own tests don't cover hasn't changed unnoticed.
 - [ ] **R2.2** A `Protocol` appears only where a caller supplies or swaps something.
 - [ ] **R2.3** Gap: methods an exported class inherits aren't in the surface snapshot.
+- [ ] **R2.4** Gap: nor is what an exported function or class defined outside the package takes.
+- [ ] **R2.5** Gap: nor is an exported value or its type parameters (`type X = ...` is only a
+  `TypeAliasType`).
+- [ ] **R2.6** Gap: nor is a class nested in an exported class.
+- [ ] **R2.7** Gap: nor is a signature a decorator without `functools.wraps` hides; the wrapper's is.
 
 ## 3. Versioning
 
@@ -45,7 +51,11 @@ charter itself falls short of R4.2: its command reads `os.environ` itself, becau
 - [ ] **R6.2** No exception the module doesn't define escapes it.
 - [ ] **R6.3** No message or chained cause holds a secret, and the module tests that with a sentinel
   value.
-- [ ] **R6.4** Gap: no exception class is built by a call, such as `type(...)`, inside a function.
+- [ ] **R6.4** Gap: no exception class is built by a call, such as `type(...)`, and kept in a
+  function or a container.
+- [ ] **R6.5** Gap: no exception class the module defines has a `__module__` naming another package.
+- [ ] **R6.6** Gap: no exception class in a function or `__main__` has a base held in a variable the
+  suite can't follow, or one it can't import.
 
 ## 7. Lifecycle
 
@@ -56,14 +66,18 @@ charter itself falls short of R4.2: its command reads `os.environ` itself, becau
 - [ ] **R7.5** Gap: no `__del__` is bound from a string other than `setattr`'s literal (a computed
   name, a `type(...)` namespace, `type.__setattr__`).
 - [ ] **R7.6** Gap: importing doesn't change the warning filters.
+- [ ] **R7.7** Gap: importing starts no process.
+- [ ] **R7.8** Gap: importing opens no file or socket.
+- [ ] **R7.9** Gap: importing configures no logger but the root, which is checked.
+- [ ] **R7.10** Gap: importing starts no thread from C without `_thread`.
 
 ## 8. Dependencies
 
 - [ ] **R8.1** The scope record names each third-party dependency.
 - [ ] **R8.2** Each dependency is worth its cost.
 - [ ] **R8.3** Gap: no cycle runs through a distribution that isn't installed where the suite runs.
-- [ ] **R8.4** Gap: no relative import by call reaches the module's own suite
-  (`importlib.import_module(".suite", __package__)`).
+- [ ] **R8.4** Gap: no import by call of a relative or computed name reaches what clause 8 refuses,
+  the module's own suite included (`importlib.import_module(".suite", __package__)`).
 
 ## 9. Suites
 

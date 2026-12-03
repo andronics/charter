@@ -5,12 +5,13 @@ would pass every claimant. Changing the list changes what membership is checked 
 """
 
 import ast
+import os
 from pathlib import Path
 
 import pytest
 
 import charter.suite
-from charter._cli import pytest_args
+from charter._cli import PYTEST_ENVIRONMENT, pytest_args, without_environment
 
 SUITE = Path(charter.suite.__path__[0])
 
@@ -44,7 +45,11 @@ NODE_IDS = [
 # What would leave a test unrun, forgive its failure, or run it a number of times the claimant
 # decides.
 FORBIDDEN = frozenset(
-    {"skip", "skipif", "SkipTest", "xfail", "importorskip", "parametrize", "pytest_generate_tests"}
+    {
+        *("skip", "skipif", "xfail", "importorskip"),
+        *("SkipTest", "skipIf", "skipUnless"),  # unittest's
+        *("parametrize", "pytest_generate_tests"),
+    }
 )
 
 
@@ -85,13 +90,25 @@ class _Collected:
         self.node_ids = [item.nodeid for item in session.items]
 
 
-def test_the_suite_collects_exactly_these_tests() -> None:
-    # As the runner calls pytest, with the suite as the root so the ids don't depend on where it
-    # is installed.
+def collect() -> list[str]:
+    """The suite's node ids, collected as the runner calls pytest, with the suite as the root so
+    they don't depend on where it is installed."""
     collected = _Collected()
-    arguments = [*pytest_args({"charter-v1": SUITE}, SUITE), "--collect-only", "-q"]
-    assert pytest.main(arguments, plugins=[collected]) == 0
-    assert collected.node_ids == NODE_IDS
+    arguments = [*pytest_args({"charter-v1": SUITE}, SUITE, Path.cwd()), "--collect-only", "-q"]
+    # As the runner does: either variable would filter or extend what is pinned here.
+    with without_environment(os.environ, PYTEST_ENVIRONMENT):
+        assert pytest.main(arguments, plugins=[collected]) == 0
+    return collected.node_ids
+
+
+def test_the_suite_collects_exactly_these_tests() -> None:
+    assert collect() == NODE_IDS
+
+
+def test_the_inventory_ignores_pytests_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k nothing_matches")
+    monkeypatch.setenv("PYTEST_PLUGINS", "no_such_plugin")
+    assert collect() == NODE_IDS
 
 
 def test_no_suite_source_skips_xfails_or_parametrizes() -> None:
@@ -118,6 +135,8 @@ def test_no_suite_source_skips_xfails_or_parametrizes() -> None:
         "import pytest\n\n@pytest.fixture(params=[1, 2])\ndef f(request): ...\n",
         "import pytest\ngetattr(pytest, 'skip')('x')\n",
         "import unittest\nraise unittest.SkipTest\n",
+        "import unittest\n\n@unittest.skipIf(True, 'x')\ndef test_t(): ...\n",
+        "from unittest import skipUnless\n",
         "from x import *\nskip('x')\n",
     ],
 )

@@ -31,7 +31,7 @@ def suite_at(directory: Path) -> Path:
 
 def pytest_run(tally: Tally, *args: str, plugins: tuple[object, ...] = ()) -> int:
     """pytest as the runner calls it, with `args` for directories and extra flags."""
-    isolated = pytest_args({}, Path(args[0]).parent)
+    isolated = pytest_args({}, Path(args[0]).parent, Path.cwd())
     return int(pytest.main([*args, *isolated], plugins=[tally, *plugins]))
 
 
@@ -135,7 +135,9 @@ def test_tests_with_one_node_id_in_two_suites_are_counted_apart(tmp_path: Path) 
     root = tmp_path / "root"
     root.mkdir()
     tally = Tally({"a-v1": first, "b-v1": second})
-    code = int(pytest.main([str(first), str(second), *pytest_args({}, root)], plugins=[tally]))
+    code = int(
+        pytest.main([str(first), str(second), *pytest_args({}, root, Path.cwd())], plugins=[tally])
+    )
     reasons = tally.verdict(code)
     assert "b-v1: test_same.py::test_t: no passing call" in reasons, reasons
 
@@ -146,6 +148,13 @@ def test_a_suite_in_the_claimants_own_virtual_environment_is_collected(tmp_path:
     (tmp_path / ".venv" / "pyvenv.cfg").write_text("home = /usr\n")
     directory = suite_at(tmp_path / ".venv" / "lib" / "site-packages" / "venv_suite")
     tally = Tally({"s-v1": directory})
-    code = int(pytest.main(pytest_args({"s-v1": directory}, tmp_path), plugins=[tally]))
+    code = int(pytest.main(pytest_args({"s-v1": directory}, tmp_path, Path.cwd()), plugins=[tally]))
     assert (code, tally.verdict(code)) == (0, [])
     assert len(tally.passed) == 2
+
+
+def test_pytests_arguments_are_relative_to_the_directory_given(tmp_path: Path) -> None:
+    # Not to the process's: only main reads that.
+    arguments = pytest_args({"s-v1": tmp_path / "suite"}, tmp_path, tmp_path / "deeper")
+    assert arguments[0] == os.path.join("..", "suite")
+    assert arguments[arguments.index("--rootdir") + 1] == ".."

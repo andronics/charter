@@ -65,8 +65,8 @@ isn't listed: it is in the suite charter publishes, which clauses 4 to 8 don't b
 
 ## Open questions
 
-1. **Does `main` take the working directory as a parameter?** It reads `Path.cwd()` itself, as does
-   `pytest_args`. *Recommendation: no:* pytest resolves relative paths against the process's working
+1. **Does `main` take the working directory as a parameter?** It reads `Path.cwd()` itself and passes
+   it down; nothing else reads it. *Recommendation: no:* pytest resolves relative paths against the process's working
    directory, so a different value would not move the run, as with the environment.
 
 ## Change log

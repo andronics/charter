@@ -119,20 +119,23 @@ def _run(cwd: Path, environ: MutableMapping[str, str]) -> int:
     if str(root) not in sys.path:
         sys.path.append(str(root))
     try:
-        return _run_suites(root, manifest, environ)
+        return _run_suites(root, manifest, cwd, environ)
     finally:
         sys.path[:] = saved
         sys.modules.pop(_FIXTURES_MODULE, None)
 
 
 def _same_directory(entry: str, directory: Path) -> bool:
-    # An empty entry, as `python -c` adds, is the working directory too.
-    return os.path.realpath(entry or os.curdir) == os.path.realpath(directory)
+    # A relative entry, or the empty one `python -c` adds, is read against `directory`, which is
+    # the working directory wherever this is asked.
+    return os.path.realpath(os.path.join(directory, entry)) == os.path.realpath(directory)
 
 
-def _run_suites(root: Path, manifest: Manifest, environ: MutableMapping[str, str]) -> int:
+def _run_suites(
+    root: Path, manifest: Manifest, cwd: Path, environ: MutableMapping[str, str]
+) -> int:
     suites = find_suites(manifest.contracts)
-    arguments = pytest_args(suites, root)
+    arguments = pytest_args(suites, root, cwd)
     for (name, path), argument in zip(suites.items(), arguments, strict=False):
         if "::" in argument or "[" in argument:
             raise CharterError(
@@ -166,22 +169,22 @@ def _run_suites(root: Path, manifest: Manifest, environ: MutableMapping[str, str
     return 0
 
 
-def pytest_args(suites: dict[str, Path], root: Path) -> list[str]:
+def pytest_args(suites: dict[str, Path], root: Path, cwd: Path) -> list[str]:
     """The call that reads the kit's configuration and nothing of the claimant's (decision 10).
 
-    It starts with one argument per suite, in order.
+    It starts with one argument per suite, in order. `cwd` is the process's working directory,
+    which pytest resolves relative arguments against.
     """
-    here = Path.cwd()  # pytest resolves relative arguments against it
     return [
         # Directories, never --pyargs (V1, V2). Relative, because pytest reads `::` and `[` in an
         # argument as a test selection: whatever the suite shares with the root isn't seen.
-        *(os.path.relpath(path, here) for path in suites.values()),
+        *(os.path.relpath(path, cwd) for path in suites.values()),
         "-c",
         str(KIT_INI),  # the claimant's [tool.pytest.ini_options] is never read
         "--rootdir",
         # Node ids relative to the claimant. pytest expands $NAME in --rootdir, so it is given
         # relative to the working directory, below the root: only `..` parts, nothing to expand.
-        os.path.relpath(root, here),
+        os.path.relpath(root, cwd),
         "--noconftest",  # no conftest.py from anyone (V2, V4, N1)
         # Not for conftests (there are none): it stops pytest listing every directory from / down
         # to each suite, which costs most of a second where /tmp is large.
