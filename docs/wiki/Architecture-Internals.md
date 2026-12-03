@@ -4,7 +4,23 @@ How charter works inside: for contributors, reviewers and AI assistants. User-fa
 
 ## Overview
 
-<!-- guidance: one paragraph and, ideally, a diagram (mermaid works on GitHub wikis): the main components and what talks to what. -->
+The kit is one process around one pytest run. `_cli` reads the manifest (`_manifest`, `_schema`), finds the
+suites and the claimant's package (`_discovery`), and calls pytest with its own configuration, the fixtures
+suites may ask for (`_plugin`) and a tally that decides the verdict (`_tally`). `charter/suite/` is an
+ordinary suite, found by the same entry point as anyone's.
+
+```mermaid
+flowchart LR
+    CLI["_cli.main"] --> MAN["_manifest + _schema"]
+    CLI --> DIS["_discovery"]
+    CLI --> PT["pytest.main, isolated"]
+    DIS -- "charter.suites entry points" --> SUITE["claimed suites"]
+    PT --> SUITE
+    PT --> PLUG["_plugin fixtures"]
+    PT --> FIX["claimant's charter_fixtures.py"]
+    PT --> TALLY["_tally verdict"]
+    SUITE --> SRC["claimant's package and source"]
+```
 
 ## Components
 
@@ -89,4 +105,12 @@ other escaped letter or digit, lookarounds, `.`) are refused.
 
 Why things are the way they are is recorded in [docs/design/](https://github.com/andronics/charter/tree/main/docs/design). Rejected ideas and the reasons are in [TODO.md](https://github.com/andronics/charter/blob/main/TODO.md) under "Decided against".
 
-<!-- guidance: list the decisions that shape the code most, one line each, linking to their design records. -->
+- A module conforms by shape and a suite, never by importing shared code
+  ([0001](https://github.com/andronics/charter/blob/main/docs/design/0001-module-charter.md)).
+- The claimant's pytest configuration, conftest files and plugins never reach a run
+  ([0002](https://github.com/andronics/charter/blob/main/docs/design/0002-python-kit.md), decision 10).
+- pytest's exit code isn't trusted: a tally of every report gives the verdict (0002, decision 13).
+- The command takes no selection flag, so no invocation runs less than is claimed (0002, decision 14).
+- The manifest has one definition, its JSON Schema, read by a small stdlib interpreter, so pytest is the only
+  run-time dependency (0002, decisions 8 and 9).
+- `__main__.py` is read and never imported (0002, decision 18).

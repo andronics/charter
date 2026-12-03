@@ -2,7 +2,14 @@
 
 ## Diagnostics
 
-<!-- guidance: how a user sees what the library is doing: its logger names, and any debug switches. -->
+The kit has no logger and no debug switch. What it does is on its two streams:
+
+- **stdout:** pytest's report: the configuration file used (the kit's `pytest.ini`), the tests run, the
+  tracebacks and a summary naming every non-pass.
+- **stderr:** the kit's own lines, `error: ...` and `hint: ...`, or `charter: <suites>: every test passed`.
+
+Keep both with `uv run python -m charter 2>&1`. `uv run python -m charter --version` says which kit ran.
+pytest options such as `-v`, `-k` or `--pdb` can't be passed, and `PYTEST_ADDOPTS` is ignored.
 
 ## Common problems
 
@@ -248,7 +255,12 @@ error follows.
 ### "surface: ... not written" (from `python -m charter.suite.surface`)
 
 The lines above it are clause 2's problems with `__all__`; fix them and run it again. "subject: importing
-...: ..." means the package raised or exited on import.
+...: ..." means the package raised or exited on import. "surface: unexpected ..." is any other failure, such
+as the file not being writable: the message ends with the error. Fix it and run the command again.
+
+### "...charter-surface.json:1: clause 2: the snapshot cannot be read: ..."
+
+The file is there but couldn't be opened. The message ends with the system's reason, such as permissions.
 
 ### "...: clause 3: version '...' is below 1.0.0: ..." or "... is not SemVer: ..."
 
@@ -317,11 +329,11 @@ in `__init__` doesn't count: the suite reads the class and builds no instance.
 Move the class to module or class level, where it can be found and checked. Any exception base counts,
 another package's included.
 
-### "...: clause 6: `...` in __main__ doesn't derive from the module's base exception, ..."
+### "...: clause 6: `...` in \_\_main\_\_ doesn't derive from the module's base exception, ..."
 
 Derive it from the base, which it imports. A `__main__` class can't be exported, so it can't be the base.
 
-### "...: clause 6: `...` in __main__ category can't be read from __main__: ..."
+### "...: clause 6: `...` in \_\_main\_\_ category can't be read from \_\_main\_\_: ..."
 
 `__main__` is never imported: write the category as a string in the class, or inherit it.
 

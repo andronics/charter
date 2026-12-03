@@ -25,11 +25,24 @@ Never edit `CHANGELOG.md` or the version, and never push tags: release-please do
 ## Code style
 
 - ruff (lint + format, line length 100) and mypy `--strict` decide formatting and typing. Don't argue with them in review.
-- Comments explain *why*. Logging goes through `logging`; only the CLI prints.
-- Settings go through `config.SETTINGS`. Secrets come from `_FILE`, and are never logged.
+- Comments explain *why*. No `print`: the command writes its own lines to stderr (`_say` in `_cli.py`).
+- The kit has no settings of its own: a run's input is `[tool.charter]`.
 - Prefer the standard library and existing dependencies. Justify every new one in the PR.
 
-<!-- guidance: project-specific rules (concurrency model, error types, naming), the kind of thing a reviewer keeps repeating. -->
+Rules particular to this project:
+
+- **Errors:** raise a `CharterError` subclass whose category fits, with the message `<what failed>: <why>` and
+  a `hint` where there is a fix. The category decides the exit code.
+- **Claimant and definer code must not end a run:** around an import or call of it, re-raise
+  `KeyboardInterrupt` and turn every other `BaseException` into a failure. A `sys.exit(0)` must never pass.
+- **Imports:** `import charter` loads neither pytest nor the suite.
+- **Checks:** a clause's logic is a pure function returning findings. State what it can't see in the module's
+  docstring, in [API Reference](API-Reference#what-charter-v1-checks) and in a test that pins the gap.
+- **The suite has no `conftest.py`,** third-party plugin, skip or xfail: the kit wouldn't load the first two
+  and would fail the others.
+- **The manifest schema** exists twice, in `schema/` and `src/charter/`: change both, byte for byte.
+- **The charter's obligations** change only as [Amending the Charter](Amending-the-Charter) says, and a
+  tightened check changes the [release type](API-Reference#stability).
 
 ## Working with AI assistants
 
