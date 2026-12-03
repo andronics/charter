@@ -7,7 +7,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from charter._errors import InvalidError, NotFoundError
+from charter._errors import CharterError, InvalidError, NotFoundError
 from charter._schema import violations
 
 
@@ -37,6 +37,8 @@ def read_pyproject(root: Path) -> dict[str, Any]:
     try:
         with path.open("rb") as file:
             return tomllib.load(file)
+    except OSError as error:
+        raise CharterError(f"{path}: cannot be read: {error.strerror or error}") from error
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         raise InvalidError(f"{path}: not valid TOML: {error}") from error
 

@@ -1,3 +1,5 @@
+import re
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -100,3 +102,15 @@ def test_a_symlink_that_stays_inside_is_allowed(tmp_path: Path) -> None:
 
 def test_the_manifest_type_is_exported() -> None:
     assert "Manifest" in charter.__all__
+
+
+@pytest.mark.parametrize("make", [lambda path: None, Path.mkdir], ids=["gone", "a-directory"])
+def test_a_pyproject_that_cannot_be_read_is_a_failure_naming_it(
+    tmp_path: Path, make: Callable[[Path], None]
+) -> None:
+    path = tmp_path / "pyproject.toml"
+    make(path)
+    with pytest.raises(charter.CharterError, match=re.escape(str(path))) as raised:
+        read_manifest(tmp_path)
+    assert raised.value.category == "failed"
+    assert isinstance(raised.value.__cause__, OSError)
