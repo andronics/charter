@@ -1,6 +1,6 @@
 # Contributing
 
-See the wiki's [Contributing](https://github.com/andronics/module-contract/wiki/Contributing) page (source: `docs/wiki/Contributing.md`).
+See the wiki's [Contributing](https://github.com/andronics/charter/wiki/Contributing) page (source: `docs/wiki/Contributing.md`).
 In short:
 
 - Branch `feat/<topic>`, open a PR against `main`, and give it a Conventional Commit title (`feat: ...`,

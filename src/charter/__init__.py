@@ -3,9 +3,9 @@
 from importlib.metadata import PackageNotFoundError, metadata, version
 
 try:
-    __version__ = version("module-contract")
+    __version__ = version("charter")
     # pyproject.toml's description, read rather than repeated as a literal ruff would have to wrap.
-    __description__ = metadata("module-contract")["Summary"]
+    __description__ = metadata("charter")["Summary"]
 except PackageNotFoundError:  # pragma: no cover - a source tree that was never installed
     __version__ = "0+unknown"
     __description__ = ""

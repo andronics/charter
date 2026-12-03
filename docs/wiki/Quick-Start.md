@@ -1,6 +1,6 @@
 # Quick Start
 
-From nothing to a working module-contract in a few minutes. Everything else is in [API Reference](API-Reference).
+From nothing to a working charter in a few minutes. Everything else is in [API Reference](API-Reference).
 
 ## Prerequisites
 
@@ -10,13 +10,13 @@ From nothing to a working module-contract in a few minutes. Everything else is i
 ## Install
 
 ```sh
-uv add git+https://github.com/andronics/module-contract
+uv add git+https://github.com/andronics/charter
 ```
 
 ## First run
 
 ```python
-import module_contract
+import charter
 ```
 
 <!-- guidance: extend this into the first real task a user does, with the expected output. -->

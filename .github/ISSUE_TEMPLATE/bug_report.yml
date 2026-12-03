@@ -1,5 +1,5 @@
 name: Bug report
-description: Something module-contract does wrong, or differently from the docs
+description: Something charter does wrong, or differently from the docs
 labels: [bug]
 body:
   - type: textarea
@@ -24,7 +24,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: "`module-contract version`, or the image tag."
+      description: "`charter version`, or the image tag."
       placeholder: v1.2.3
     validations:
       required: true

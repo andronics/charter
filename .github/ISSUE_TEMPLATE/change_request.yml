@@ -1,5 +1,5 @@
 name: Change request from another repository
-description: A change another codebase needs from module-contract, asked for here instead of made from there
+description: A change another codebase needs from charter, asked for here instead of made from there
 labels: [enhancement]
 title: "Request from <owner/repo>: "
 body:

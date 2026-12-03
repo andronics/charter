@@ -57,7 +57,7 @@ jobs:
 
       - name: Import and entry-point smoke test
         run: |
-          uv run python -c "import module_contract; print('module_contract', module_contract.__version__)"
+          uv run python -c "import charter; print('charter', charter.__version__)"
 
       - name: Generated wiki sections are current
         if: matrix.python-version == '3.13'

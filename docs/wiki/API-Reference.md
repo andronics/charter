@@ -2,7 +2,7 @@
 
 ## Public API
 
-<!-- guidance: every public name exported from module_contract (its __init__): signature, what it does, an example, what it raises. Anything not listed here is internal. -->
+<!-- guidance: every public name exported from charter (its __init__): signature, what it does, an example, what it raises. Anything not listed here is internal. -->
 
 ## Stability
 

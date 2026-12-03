@@ -20,7 +20,7 @@
   ],
   "packages": {
     ".": {
-      "package-name": "module-contract",
+      "package-name": "charter",
       "initial-version": "0.1.0",
       "extra-files": [
       ]

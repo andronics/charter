@@ -1,6 +1,6 @@
 # Architecture Internals
 
-How module-contract works inside: for contributors, reviewers and AI assistants. User-facing behaviour belongs on the other pages.
+How charter works inside: for contributors, reviewers and AI assistants. User-facing behaviour belongs on the other pages.
 
 ## Overview
 
@@ -10,7 +10,7 @@ How module-contract works inside: for contributors, reviewers and AI assistants.
 
 | Module | Responsibility |
 |---|---|
-| `module_contract/__init__.py` | Package version |
+| `charter/__init__.py` | Package version |
 
 <!-- guidance: add every module as it appears, with one line each. Keep this table current: it is the map an AI assistant reads first. -->
 
@@ -20,6 +20,6 @@ How module-contract works inside: for contributors, reviewers and AI assistants.
 
 ## Design decisions
 
-Why things are the way they are is recorded in [docs/design/](https://github.com/andronics/module-contract/tree/main/docs/design). Rejected ideas and the reasons are in [TODO.md](https://github.com/andronics/module-contract/blob/main/TODO.md) under "Decided against".
+Why things are the way they are is recorded in [docs/design/](https://github.com/andronics/charter/tree/main/docs/design). Rejected ideas and the reasons are in [TODO.md](https://github.com/andronics/charter/blob/main/TODO.md) under "Decided against".
 
 <!-- guidance: list the decisions that shape the code most, one line each, linking to their design records. -->

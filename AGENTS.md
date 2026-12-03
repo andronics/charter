@@ -1,6 +1,6 @@
 # AGENTS.md
 
-module-contract: The rules every shared module meets, and the tests that prove a module conforms
+charter: The rules every shared module meets, and the tests that prove a module conforms
 Single source of instructions for AI assistants; the tool files point here. Read [`.agents/stack.md`](.agents/stack.md) with it: what this project is, its map, conventions and checks.
 
 ## How to work

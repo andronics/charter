@@ -11,8 +11,8 @@ base_answers:
     license: Unlicense
     owner_is_org: false
     personal_data_guard: false
-    project_name: module-contract
+    project_name: charter
 integration_ci: false
 kind: library
-package_name: module_contract
+package_name: charter
 python_version: '3.13'

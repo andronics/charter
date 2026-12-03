@@ -5,7 +5,7 @@
 ## Development setup
 
 ```sh
-git clone https://github.com/andronics/module-contract && cd module-contract
+git clone https://github.com/andronics/charter && cd charter
 uv sync                                  # Python >= 3.13: uv fetches it if needed
 uv tool install pre-commit && pre-commit install -t pre-commit -t commit-msg
 uv run pytest                            # all green before you start
@@ -14,10 +14,10 @@ uv run pytest                            # all green before you start
 ## Workflow
 
 1. Branch from `main`: `feat/<topic>` or `dev/<topic>`. Pushes build `:<branch>` images (when there is an image).
-2. Non-trivial change (a new feature or dependency, or a change to a public interface): write a [design record](https://github.com/andronics/module-contract/tree/main/docs/design) first, and get it approved.
+2. Non-trivial change (a new feature or dependency, or a change to a public interface): write a [design record](https://github.com/andronics/charter/tree/main/docs/design) first, and get it approved.
 3. Open a PR against `main` with a **Conventional Commit title** (`feat: add retry to uploads`; `feat!:` for a breaking change). It becomes the squash commit and the CHANGELOG line, so CI wants a lower-case subject with no full stop: see [Release Process](Release-Process).
 4. CI must be green: tests, lint, types, secret scan, manifests, and the wiki checks.
-5. A code owner reviews ([review checklist](https://github.com/andronics/module-contract/blob/main/docs/ai/review-checklist.md)), then squash-merge.
+5. A code owner reviews ([review checklist](https://github.com/andronics/charter/blob/main/docs/ai/review-checklist.md)), then squash-merge.
    The only code owner and also the author? GitHub won't let you approve your own PR. Review it against the checklist yourself, then, if `main`'s ruleset lets admins bypass it, merge with `gh pr merge --squash --admin` once CI is green. Never push to `main` instead.
 
 Never edit `CHANGELOG.md` or the version, and never push tags: release-please does that. AI assistants push their own feature branches and open the PR; `main`'s ruleset, not `.claude/settings.json`, is what keeps them off `main`.
@@ -35,8 +35,8 @@ Never edit `CHANGELOG.md` or the version, and never push tags: release-please do
 
 AI assistants are welcome and expected, under the same rules as anyone else:
 
-- They follow [AGENTS.md](https://github.com/andronics/module-contract/blob/main/AGENTS.md). Each tool's own file (`CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.cursor/rules/`) points there.
-- Kick-off prompts: [docs/ai/prompts.md](https://github.com/andronics/module-contract/blob/main/docs/ai/prompts.md).
+- They follow [AGENTS.md](https://github.com/andronics/charter/blob/main/AGENTS.md). Each tool's own file (`CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.cursor/rules/`) points there.
+- Kick-off prompts: [docs/ai/prompts.md](https://github.com/andronics/charter/blob/main/docs/ai/prompts.md).
 - The PR template asks how much was generated. Say so honestly: it tells the reviewer how closely to read.
 - An assistant that asks you something gives its own recommendation and why, so you can say "yes" or argue with a stated reason instead of having to ask. It still waits for your answer.
 - A human who understands the change approves every PR. "The AI wrote it" is never a reason to merge.
@@ -45,7 +45,7 @@ AI assistants are welcome and expected, under the same rules as anyone else:
 
 ## Documentation
 
-This wiki's source is [`docs/wiki/`](https://github.com/andronics/module-contract/tree/main/docs/wiki), in the repository. It's published to the GitHub wiki from `main`, so **never edit the GitHub wiki directly**: the next publish overwrites it.
+This wiki's source is [`docs/wiki/`](https://github.com/andronics/charter/tree/main/docs/wiki), in the repository. It's published to the GitHub wiki from `main`, so **never edit the GitHub wiki directly**: the next publish overwrites it.
 
 - Code and docs change in the same PR. .agents/stack.md's "Docs map" says which page goes with which code, and CI fails a PR that changes watched paths without touching `docs/wiki/`. A reviewer, never the author, can add the `no-docs-needed` label when nothing user-visible changed.
 - The required pages and headings are in `docs/wiki/.standard.toml` (template-owned). Add pages freely, and link each one from `_Sidebar.md`.

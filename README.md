@@ -1,7 +1,7 @@
-# module-contract
+# charter
 
-[![CI](https://github.com/andronics/module-contract/actions/workflows/base-ci.yml/badge.svg)](https://github.com/andronics/module-contract/actions/workflows/base-ci.yml)
-[![Release](https://img.shields.io/github/v/release/andronics/module-contract?sort=semver)](https://github.com/andronics/module-contract/releases)
+[![CI](https://github.com/andronics/charter/actions/workflows/base-ci.yml/badge.svg)](https://github.com/andronics/charter/actions/workflows/base-ci.yml)
+[![Release](https://img.shields.io/github/v/release/andronics/charter?sort=semver)](https://github.com/andronics/charter/releases)
 
 The rules every shared module meets, and the tests that prove a module conforms
 
@@ -10,24 +10,24 @@ The rules every shared module meets, and the tests that prove a module conforms
 ## Quick Start
 
 ```sh
-uv add git+https://github.com/andronics/module-contract
+uv add git+https://github.com/andronics/charter
 ```
 
 ```python
-import module_contract
+import charter
 ```
 
-The full walk-through is in the wiki's [Quick Start](https://github.com/andronics/module-contract/wiki/Quick-Start).
+The full walk-through is in the wiki's [Quick Start](https://github.com/andronics/charter/wiki/Quick-Start).
 
 ## Documentation
 
-Everything is in the **[wiki](https://github.com/andronics/module-contract/wiki)**. Its source is [`docs/wiki/`](docs/wiki/), in this
+Everything is in the **[wiki](https://github.com/andronics/charter/wiki)**. Its source is [`docs/wiki/`](docs/wiki/), in this
 repository, reviewed with the code.
 
-- [Introduction](https://github.com/andronics/module-contract/wiki/Introduction): what it is and how it works
-- [API Reference](https://github.com/andronics/module-contract/wiki/API-Reference): the public API
-- [Troubleshooting](https://github.com/andronics/module-contract/wiki/Troubleshooting) and [FAQ](https://github.com/andronics/module-contract/wiki/Frequently-Asked-Questions)
-- [Contributing](https://github.com/andronics/module-contract/wiki/Contributing) and [Release Process](https://github.com/andronics/module-contract/wiki/Release-Process)
+- [Introduction](https://github.com/andronics/charter/wiki/Introduction): what it is and how it works
+- [API Reference](https://github.com/andronics/charter/wiki/API-Reference): the public API
+- [Troubleshooting](https://github.com/andronics/charter/wiki/Troubleshooting) and [FAQ](https://github.com/andronics/charter/wiki/Frequently-Asked-Questions)
+- [Contributing](https://github.com/andronics/charter/wiki/Contributing) and [Release Process](https://github.com/andronics/charter/wiki/Release-Process)
 
 ## For AI assistants
 
@@ -57,7 +57,7 @@ New project? Fill in `.github/repository.toml` (the description, `homepage` = th
 `python3 scripts/repo-metadata.py` to set GitHub's About box from it; CI warns when the two drift.
 
 The workflow is: a branch, Conventional Commit PR titles, squash merge. Releases are automated by
-release-please. See [Contributing](https://github.com/andronics/module-contract/wiki/Contributing).
+release-please. See [Contributing](https://github.com/andronics/charter/wiki/Contributing).
 
 This project was generated from [template-base](https://github.com/andronics/template-base) and
 [template-python](https://github.com/andronics/template-python). Template
