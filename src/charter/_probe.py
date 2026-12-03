@@ -1,10 +1,11 @@
-"""The import gate: every module of the claimant is imported by a new Python process first.
+"""The import gate: code the runner imports is imported by a new Python process first.
 
 Nothing of the claimant's is imported in the runner's own process until `_import_probe.py` has
 imported every module (but `__main__` and the suites it publishes) and written its report. A module
 that ends its process (`os._exit`), or whose import never ends, would otherwise end the run with no
 verdict, exit 0 included, or hang it for good. One probe serves the run: the `subject` fixture,
-clause 6 and clause 7 read the same result.
+clause 6 and clause 7 read the same result. A suite's parent packages and the claimant's fixtures
+module go through the same gate (`probe_entries`) before the runner imports them.
 """
 
 import json
@@ -13,20 +14,26 @@ import secrets
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from charter._discovery import Project
-from charter._import_probe import MARKER
+if TYPE_CHECKING:  # _discovery gates a suite's parents through this module
+    from charter._discovery import Project
 
-_SCRIPT = Path(__file__).with_name("_import_probe.py")
+# Run by its path, never imported: the kit doesn't import its own suite. It sits in the suite, which
+# the charter's clauses don't bind, because it reads the root logger to compare it.
+_SCRIPT = Path(__file__).with_name("suite") / "_import_probe.py"
+MARKER = "charter-import-probe "
 # Long enough for a slow CI runner to import a large package; a thread that never ends at exit
 # hits it.
 TIMEOUT = 60.0
 
-type _Key = tuple[str, str, tuple[str, ...], tuple[str, ...], str, float]
+# A module's name, or a file to import from its path under a name.
+type Entry = str | tuple[str, Path]
+type _Key = tuple[object, ...]
 _PROBES: dict[_Key, "Probe"] = {}
 
 
@@ -59,7 +66,17 @@ class Probe:
         return None
 
 
-def probe(root: Path, project: Project) -> Probe:
+def not_for_this_platform(error: BaseException) -> bool:
+    """Whether `error` is a standard library module this platform lacks, such as `msvcrt`.
+
+    A module that imports one is written for another platform: there is nothing here to check.
+    The script keeps its own copy, as it imports nothing of the kit's.
+    """
+    name = getattr(error, "name", None) if type(error) is ModuleNotFoundError else None
+    return type(name) is str and name in sys.stdlib_module_names
+
+
+def probe(root: Path, project: "Project") -> Probe:
     """Import every module of `project` in a new, clean process, once per run."""
     key = (
         str(root),
@@ -70,11 +87,21 @@ def probe(root: Path, project: Project) -> Probe:
         TIMEOUT,
     )
     if key not in _PROBES:
-        _PROBES[key] = _run(root, project_modules(project))
+        modules = project_modules(project)
+        _PROBES[key] = _run(root, list(modules), modules)
     return _PROBES[key]
 
 
-def project_modules(project: Project) -> dict[str, Path]:
+def probe_entries(root: Path, entries: Sequence[Entry]) -> Probe:
+    """Import `entries` in order in a new, clean process, once per run."""
+    shown = tuple(e if isinstance(e, str) else (e[0], str(e[1])) for e in entries)
+    key = ("entries", str(root), shown, tuple(sys.path), sys.executable, TIMEOUT)
+    if key not in _PROBES:
+        _PROBES[key] = _run(root, entries, {})
+    return _PROBES[key]
+
+
+def project_modules(project: "Project") -> dict[str, Path]:
     """Each module the package's source gives, but `__main__` and its own suites, in order."""
     spec = find_spec(project.package)  # found, not imported
     if spec is None or spec.origin is None:
@@ -112,7 +139,8 @@ def _python_files(directory: Path) -> Iterable[Path]:
                 yield path
 
 
-def _run(root: Path, modules: dict[str, Path]) -> Probe:
+def _run(root: Path, entries: Sequence[Entry], modules: dict[str, Path]) -> Probe:
+    """`modules` are the claimant's, by name: a warning counts only from their files."""
     # A token the module can't guess, so its own output is never taken for the report.
     marker = f"{MARKER}{secrets.token_hex(8)}: "
     path = [os.path.abspath(entry) for entry in sys.path]
@@ -121,7 +149,7 @@ def _run(root: Path, modules: dict[str, Path]) -> Probe:
         # On stdin, read whole before any module is imported: argv is the module's to read.
         payload = {
             "path": path,
-            "modules": list(modules),
+            "modules": [e if isinstance(e, str) else [e[0], str(e[1])] for e in entries],
             "files": files,
             "pycache": pycache,
             "marker": marker,

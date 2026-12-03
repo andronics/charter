@@ -24,6 +24,7 @@ from charter._discovery import find_project, find_suites
 from charter._errors import CharterError, InvalidError, describe
 from charter._manifest import Manifest, find_root, read_manifest
 from charter._plugin import RESERVED, Resolved, Run
+from charter._probe import probe_entries
 from charter._tally import Tally
 
 KIT_INI = Path(__file__).with_name("pytest.ini")
@@ -144,7 +145,7 @@ def _same_directory(entry: str, directory: Path) -> bool:
 def _run_suites(
     root: Path, manifest: Manifest, cwd: Path, environ: MutableMapping[str, str]
 ) -> int:
-    suites = find_suites(manifest.contracts)
+    suites = find_suites(manifest.contracts, root)
     arguments = pytest_args(suites, root, cwd)
     for (name, path), argument in zip(suites.items(), arguments, strict=False):
         if "::" in argument or "[" in argument:
@@ -229,6 +230,10 @@ def _load_fixtures(root: Path) -> ModuleType | None:
     spec = importlib.util.spec_from_file_location(_FIXTURES_MODULE, path)
     if spec is None or spec.loader is None:  # pragma: no cover - a .py file always has a loader
         raise CharterError(f"{shown}: cannot be imported")
+    # Run in a new process first: here, an os._exit would end the run with no verdict.
+    refusal = probe_entries(root, [(_FIXTURES_MODULE, path)]).refusal()
+    if refusal is not None:
+        raise CharterError(f"{shown}: isn't imported: {refusal}")
     module = importlib.util.module_from_spec(spec)
     # Registered first, as an import would, so that dataclasses and pickling in it work.
     sys.modules[_FIXTURES_MODULE] = module

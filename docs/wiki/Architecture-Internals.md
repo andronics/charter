@@ -33,8 +33,8 @@ flowchart LR
 | `charter/_manifest.py` | Finds the root, reads and validates `[tool.charter]`, contains `record` |
 | `charter/_discovery.py` | Suites by entry point, the claimant's package and its own suites |
 | `charter/_plugin.py` | The four fixtures every suite may ask for, at module level; the runner's results reach them through `config.stash` |
-| `charter/_probe.py` | The import gate: `probe` runs `_import_probe.py` once per run (cached by root, package and `sys.path`) on every module of the package, and `Probe.refusal` says why nothing may be imported in-process |
-| `charter/_import_probe.py` | A script, never imported but for `MARKER` and `not_for_this_platform`: reads its payload from stdin, puts the parent's `sys.path` in place, adds an audit hook for thread starts, points `sys.pycache_prefix` at an empty directory, imports each module in turn and writes one report line with a token the parent chose |
+| `charter/_probe.py` | The import gate: `probe` runs `_import_probe.py` once per run (cached by root, package and `sys.path`) on every module of the package, and `Probe.refusal` says why nothing may be imported in-process; `probe_entries` does the same for a suite's parent packages and the fixtures module before the runner imports them |
+| `charter/suite/_import_probe.py` | A script the kit runs by its path, never imported (it sits in the suite, which the charter binds nowhere, as it reads the root logger): reads its payload from stdin, puts the parent's `sys.path` in place, adds an audit hook for thread starts, points `sys.pycache_prefix` at an empty directory, imports each module in turn and writes one report line with a token the parent chose |
 | `charter/_tally.py` | A pytest plugin that counts every report and gives the verdict |
 | `charter/_cli.py` | `main()`: the flags, the run, the isolated pytest call and the exit code |
 | `charter/__main__.py` | `leave(main)`: flush, then `os._exit` with `main`'s code, or 1 if anything escaped it |

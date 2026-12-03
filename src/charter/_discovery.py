@@ -1,5 +1,6 @@
 """Suites by entry point, the claimant's package, and the suites it publishes itself."""
 
+import os
 import re
 import sys
 from collections.abc import Iterable
@@ -16,8 +17,10 @@ from pathlib import Path
 
 from charter._errors import CharterError, ConflictError, InvalidError, NotFoundError, describe
 from charter._manifest import read_pyproject
+from charter._probe import probe_entries
 
 GROUP = "charter.suites"
+_HERE = Path(os.curdir)
 _DOTTED_NAME = re.compile(r"[^\W\d]\w*(\.[^\W\d]\w*)*")
 
 
@@ -30,9 +33,13 @@ class Project:
     suite_packages: tuple[str, ...]
 
 
-def find_suites(contracts: Iterable[str]) -> dict[str, Path]:
-    """The directory of each claimed suite, in the order claimed, importing none of them."""
-    return {contract: _suite_directory(contract, _offer(contract)) for contract in contracts}
+def find_suites(contracts: Iterable[str], root: Path = _HERE) -> dict[str, Path]:
+    """The directory of each claimed suite, in the order claimed, importing none of them.
+
+    A suite's parent packages are imported, in this process only once a new one, run in `root`,
+    imported them and reported: an `os._exit` there would end the run with no verdict.
+    """
+    return {contract: _suite_directory(contract, _offer(contract), root) for contract in contracts}
 
 
 def _offer(contract: str) -> EntryPoint:
@@ -51,10 +58,14 @@ def _offer(contract: str) -> EntryPoint:
     return offers[0]
 
 
-def _suite_directory(contract: str, offer: EntryPoint) -> Path:
+def _suite_directory(contract: str, offer: EntryPoint, root: Path) -> Path:
     name = offer.value.strip()
     if not _DOTTED_NAME.fullmatch(name):
         raise InvalidError(f"suite {contract}: entry point {name!r} does not name a package")
+    parent = name.rpartition(".")[0]
+    refusal = probe_entries(root, [parent]).refusal() if parent else None
+    if refusal is not None:
+        raise CharterError(f"suite {contract}: the parent of {name} isn't imported: {refusal}")
     try:
         # Imports the suite's parents, but not the suite.
         spec = find_spec(name)

@@ -4,13 +4,14 @@
 finds it empty: `path`, the parent's sys.path, `modules`, the names to import in order, `files`, the
 real paths of the claimant's source, which alone a warning is counted from, `pycache`, an empty
 directory that compiled code is looked for in, so that a warning given only while compiling is
-seen whatever the bytecode cache holds, and `marker`, MARKER and a token the parent chose. It
+seen whatever the bytecode cache holds, and `marker`, a prefix and a token the parent chose. It
 imports only the standard library before them. Its one line on stdout is the marker and a JSON list
 of `[module, problem]` pairs; anything else on stdout or stderr was written by the modules
 imported, or by an exit hook they left.
 """
 
 import importlib
+import importlib.util
 import json
 import logging
 import os
@@ -18,7 +19,6 @@ import sys
 import warnings
 from typing import Any
 
-MARKER = "charter-import-probe "
 # A thread started through threading or _thread, on every Python the kit supports.
 _THREAD_EVENTS = frozenset({"_thread.start_new_thread", "_thread.start_joinable_thread"})
 
@@ -27,6 +27,7 @@ def not_for_this_platform(error: BaseException) -> bool:
     """Whether `error` is a standard library module this platform lacks, such as `msvcrt`.
 
     A module that imports one is written for another platform: there is nothing here to check.
+    The same as `charter._probe`'s: this script imports nothing of the kit's.
     """
     name = getattr(error, "name", None) if type(error) is ModuleNotFoundError else None
     return type(name) is str and name in sys.stdlib_module_names
@@ -54,6 +55,19 @@ def _same(before: tuple[Any, ...], after: tuple[Any, ...]) -> bool:
     )
 
 
+def _import(entry: str | list[str]) -> None:
+    if isinstance(entry, str):
+        importlib.import_module(entry)
+        return
+    name, path = entry
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"{path}: cannot be imported")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # as the runner registers it
+    spec.loader.exec_module(module)
+
+
 def main() -> None:
     payload = json.loads(sys.stdin.buffer.read())
     sys.path[:] = payload["path"]
@@ -69,13 +83,15 @@ def main() -> None:
     sys.pycache_prefix = payload["pycache"]
     streams = (sys.stdout, sys.stderr)
     problems: list[tuple[str, str]] = []
-    for module in payload["modules"]:
+    for entry in payload["modules"]:
+        # A name, or a [name, path] pair: a file imported from its path under that name.
+        module = entry if isinstance(entry, str) else entry[0]
         logger = _root_logger()
         threads = len(started)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             try:
-                importlib.import_module(module)
+                _import(entry)
             except BaseException as error:  # SystemExit and KeyboardInterrupt are findings here
                 if not not_for_this_platform(error):
                     problems.append((module, f"raised {_describe(error)}"))

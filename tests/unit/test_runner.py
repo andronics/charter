@@ -771,6 +771,32 @@ def test_a_thread_left_running_by_an_import_does_not_keep_the_run_alive(
     assert "charter: demo-v1: every test passed" in done.stderr
 
 
+def test_a_fixtures_module_that_ends_its_process_fails_the_run(
+    install: Install, tmp_path: Path
+) -> None:
+    sites = [suite(install, {"test_x.py": PASSES}).parent]
+    files = {"tests/charter_fixtures.py": "import os\nos._exit(0)\n"}
+    done = _command(role(tmp_path, files=files), pythonpath=sites)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "error: tests/charter_fixtures.py: isn't imported: importing every" in done.stderr
+
+
+def test_a_suites_parent_that_ends_its_process_fails_the_run(
+    install: Install, tmp_path: Path
+) -> None:
+    site = install(
+        "definer",
+        suites={"demo-v1": "leaving.suite"},
+        modules={
+            "leaving/__init__.py": "import os\nos._exit(0)\n",
+            "leaving/suite/__init__.py": "",
+        },
+    )
+    done = _command(role(tmp_path), pythonpath=[site])
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "error: suite demo-v1: the parent of leaving.suite isn't imported: " in done.stderr
+
+
 def test_anything_main_lets_escape_exits_1(tmp_path: Path) -> None:
     code = (
         "import charter._cli",

@@ -31,8 +31,7 @@ from types import ModuleType
 
 from charter._discovery import Project
 from charter._errors import describe
-from charter._import_probe import not_for_this_platform
-from charter._probe import probe
+from charter._probe import not_for_this_platform, probe
 from charter.suite._source import Finding, SourceFile, project_sources, type_name
 
 CATEGORIES = ("invalid", "not_found", "conflict", "unavailable", "failed")

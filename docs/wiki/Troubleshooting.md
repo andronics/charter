@@ -329,6 +329,13 @@ Clause 7's new process imports every module first, and nothing is imported in th
 reported: the rest of the message says how it ended (`os._exit`, a crash, past 60 seconds). Clause 7's own
 findings name the module. Fix that; the subject and clause 6 are then checked.
 
+### "suite NAME: the parent of PACKAGE isn't imported: ..." or "tests/charter_fixtures.py: isn't imported: ..."
+
+The same gate, for a suite's parent packages and the fixtures module: a new process imported them first and
+ended before its report (`os._exit`, a crash) or ran past 60 seconds, so the runner didn't import them. Run
+`python -c "import PACKAGE"` (or the fixtures file) to see what it does; nothing may end the process on
+import.
+
 ### "...: clause 6: `...` is one of N base exceptions (...): ..."
 
 Give the module one base exception and derive each of those named from it.

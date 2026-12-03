@@ -26,9 +26,8 @@ Progress on [0001](docs/design/0001-module-charter.md), in order:
   - [x] Self-check, the suite's test inventory and [the review checklist](docs/charter-v1-review.md)
   - [x] Adversarial review, the runner's process: the import probe gates every in-process import, the
     command ends with `os._exit`, guarded error descriptions, platform-only modules, newer Pythons'
-    standard library names, a dependency's warnings, the bytecode cache, running from `src/`
-  - [ ] Open from it: a suite's parent package and `tests/charter_fixtures.py` are still imported in-process
-    ungated (an `os._exit(0)` there still ends the run with exit 0)
+    standard library names, a dependency's warnings, the bytecode cache, running from `src/`; a suite's
+    parent packages and `tests/charter_fixtures.py` go through the same gate
 - [ ] At 1.0.0: add clause 3 to the self-check (`tests/unit/suite/test_self.py`)
 - [x] Replace every `<!-- guidance -->` comment in docs/wiki/ (a Release PR is blocked until then)
 - [ ] Rehearsal release 0.1.0 (maintainer)
