@@ -3,6 +3,7 @@
 from importlib.metadata import PackageNotFoundError, metadata, version
 
 from charter._errors import CharterError
+from charter._manifest import Manifest
 
 try:
     __version__ = version("charter")
@@ -12,4 +13,4 @@ except PackageNotFoundError:  # pragma: no cover - a source tree that was never 
     __version__ = "0+unknown"
     __description__ = ""
 
-__all__ = ["CharterError"]
+__all__ = ["CharterError", "Manifest"]
