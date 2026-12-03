@@ -2,6 +2,8 @@
 
 from importlib.metadata import PackageNotFoundError, metadata, version
 
+from charter._errors import CharterError
+
 try:
     __version__ = version("charter")
     # pyproject.toml's description, read rather than repeated as a literal ruff would have to wrap.
@@ -10,4 +12,4 @@ except PackageNotFoundError:  # pragma: no cover - a source tree that was never 
     __version__ = "0+unknown"
     __description__ = ""
 
-__all__ = ["__description__", "__version__"]
+__all__ = ["CharterError"]
