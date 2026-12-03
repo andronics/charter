@@ -19,7 +19,15 @@ On a self-hosted runner (the `CI_RUNNER` variable) CI installs no system package
 | `tests/unit/` | Fast and offline: no network, no real external systems. Most tests. |
 | `tests/integration/` | Real dependencies, marked `@pytest.mark.integration`; skipped unless `RUN_INTEGRATION=1` |
 
-<!-- guidance: add fixtures, test data directories and fakes as they appear. -->
+No test builds, installs or downloads anything:
+
+- **Fake distributions:** the `install` fixture (`tests/unit/conftest.py`) writes a `.dist-info` directory and
+  package files under `tmp_path` and puts them on `sys.path`, where `importlib.metadata` finds their entry
+  points. It removes the modules a test imported.
+- **Fake claimants:** a `pyproject.toml` written into `tmp_path`.
+- **The schema:** `tests/unit/test_schema_differential.py` runs the kit's interpreter and `jsonschema` (a
+  development dependency only) over one corpus of manifests. A new schema keyword needs a case that fails
+  without it.
 
 ## Writing tests
 
