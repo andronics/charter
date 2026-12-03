@@ -485,3 +485,7 @@ merits, and nothing said what an addition had to be.
 | 2026-12-03 | Correction to "Where it breaks": every one of the six projects exits 2 for a `ConfigError`, not one program. Checked: each command line's `except ConfigError` handler. |
 | 2026-12-03 | Correction to "Not checked": the name was looked up on PyPI in part, as open question 6 cites `charter-cli` there. Checked against PyPI: `charter-cli` exists and no project is named `charter`. npm wasn't looked up. |
 | 2026-12-03 | The CLI spec moved out to its own project, as amended beside this record. Only the references to its path changed: clause 6's categories are still its source. |
+| 2026-12-03 | The rows above were made before this record was first merged: where one differs from the text of the Decision, the row holds, and together they are charter 1.0. |
+| 2026-12-03 | Clause 3: a module's first release is 1.0.0, asked for with a `Release-As: 1.0.0` footer (not yet tried). A 0.1.0 release would fail the suite. |
+| 2026-12-03 | Part 2, manifest: `record` stays inside the repository root. The schema rejects only a leading slash, so the kit resolves the path and checks. |
+| 2026-12-03 | The clause 6 sketch is illustrative and the kit does not copy it: it imports `__main__`, finds nothing for a dotted package, misses `BaseException` subclasses, counts warnings and would walk a suite subpackage. |
