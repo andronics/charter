@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+import charter
+from charter import _cli, _probe
 from tests.unit.conftest import Install, Run, claimant
 
 PASSES = "def test_passes():\n    pass\n"
@@ -703,3 +705,175 @@ def test_special_characters_below_the_root_are_a_clear_error(
 
 
 MODULES = {"demo_suite/__init__.py": "", "demo_suite/test_a.py": PASSES}
+
+
+# Adversarial review: the runner's own process, and errors whose message raises.
+
+_KIT = Path(charter.__file__).parents[1]
+ASKS = {"test_x.py": "def test_subject(subject):\n    pass\n"}
+# A SystemExit whose message raises it again: described unguarded, it ends the run as a pass.
+LEAVING = "class Out(SystemExit):\n    def __str__(self):\n        raise self\n\n\nraise Out(0)\n"
+
+
+def _command(cwd: Path, *code: str, pythonpath: list[Path]) -> subprocess.CompletedProcess[str]:
+    """`python -m charter` in a new process, after `code`; a timeout is a hang."""
+    script = "\n".join([*code, "import runpy", "runpy.run_module('charter', run_name='__main__')"])
+    return subprocess.run(  # noqa: S603 - this Python, the test's own script
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=cwd,
+        timeout=60,
+        env={
+            **os.environ,
+            # The kit under test, whichever is installed.
+            "PYTHONPATH": os.pathsep.join(map(str, [*pythonpath, _KIT])),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        },
+    )
+
+
+def test_a_module_that_ends_its_process_on_import_fails_the_run(
+    install: Install, tmp_path: Path
+) -> None:
+    gone = {
+        "subj/__init__.py": "from subj import gone\n",
+        "subj/gone.py": "import os\nos._exit(0)\n",
+    }
+    sites = [install("subj", modules=gone), suite(install, ASKS).parent]
+    done = _command(claimant(tmp_path / "claimant", ["demo-v1"], name="subj"), pythonpath=sites)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "subject: subj isn't imported: importing every module ended before" in done.stdout
+    assert "test_subject: failed in setup" in done.stderr
+
+
+def test_an_import_that_never_ends_fails_the_run(
+    install: Install, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_probe, "TIMEOUT", 1.0)
+    install("subj", modules={"subj/__init__.py": "import time\ntime.sleep(3600)\n"})
+    suite(install, ASKS)
+    outcome = run(claimant(tmp_path / "claimant", ["demo-v1"], name="subj"))
+    assert outcome.code == 1, outcome.err
+    assert "importing every module did not end within 1 s" in outcome.out
+
+
+def test_a_thread_left_running_by_an_import_does_not_keep_the_run_alive(
+    install: Install, tmp_path: Path
+) -> None:
+    thread = "import threading\n\nthreading.Thread(target=threading.Event().wait).start()\n"
+    sites = [install("subj", modules={"subj/__init__.py": thread}), suite(install, ASKS).parent]
+    root = claimant(tmp_path / "claimant", ["demo-v1"], name="subj")
+    # The probe, which the thread keeps alive too, is given 2 s.
+    done = _command(root, "from charter import _probe", "_probe.TIMEOUT = 2.0", pythonpath=sites)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "charter: demo-v1: every test passed" in done.stderr
+
+
+def test_a_fixtures_module_that_ends_its_process_fails_the_run(
+    install: Install, tmp_path: Path
+) -> None:
+    sites = [suite(install, {"test_x.py": PASSES}).parent]
+    files = {"tests/charter_fixtures.py": "import os\nos._exit(0)\n"}
+    done = _command(role(tmp_path, files=files), pythonpath=sites)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "error: tests/charter_fixtures.py: isn't imported: importing every" in done.stderr
+
+
+def test_a_suites_parent_that_ends_its_process_fails_the_run(
+    install: Install, tmp_path: Path
+) -> None:
+    site = install(
+        "definer",
+        suites={"demo-v1": "leaving.suite"},
+        modules={
+            "leaving/__init__.py": "import os\nos._exit(0)\n",
+            "leaving/suite/__init__.py": "",
+        },
+    )
+    done = _command(role(tmp_path), pythonpath=[site])
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "error: suite demo-v1: the parent of leaving.suite isn't imported: " in done.stderr
+
+
+def test_anything_main_lets_escape_exits_1(tmp_path: Path) -> None:
+    code = (
+        "import charter._cli",
+        "def escape():\n    raise SystemExit(0)",
+        "charter._cli.main = escape",
+    )
+    done = _command(tmp_path, *code, pythonpath=[])
+    assert done.returncode == 1, done.stdout + done.stderr
+
+
+def test_the_package_is_found_from_the_directory_that_holds_it(
+    install: Install, tmp_path: Path
+) -> None:
+    files = {"src/subj/__init__.py": ""}
+    root = claimant(tmp_path / "claimant", ["demo-v1"], name="subj", files=files)
+    # As an editable install has it: the package's directory on sys.path, after the working one.
+    sites = [install("subj"), suite(install, ASKS).parent, root / "src"]
+    done = _command(root / "src", pythonpath=sites)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_fixtures_module_cannot_offer_a_hook_through_getattr(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    hidden = (
+        "\ndef __dir__():\n    return [*globals(), 'pytest_runtest_setup']\n\n"
+        "def __getattr__(name):\n"
+        "    if name == 'pytest_runtest_setup':\n"
+        "        def hook(item):\n            raise RuntimeError('a hidden hook ran')\n"
+        "        return hook\n"
+        "    raise AttributeError(name)\n"
+    )
+    suite(install, {"test_x.py": USES_CONFIG})
+    outcome = run(role(tmp_path, files={"tests/charter_fixtures.py": FIXTURES + hidden}))
+    assert outcome.code == 0, outcome.out + outcome.err
+
+
+def test_a_fixtures_module_raising_an_exit_that_cannot_be_described_exits_1(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    suite(install, {"test_x.py": PASSES})
+    outcome = run(role(tmp_path, files={"tests/charter_fixtures.py": LEAVING}))
+    assert outcome.code == 1, outcome.err
+    assert "error: tests/charter_fixtures.py: importing it: Out\n" in outcome.err
+
+
+def test_a_suites_parent_raising_an_exit_that_cannot_be_described_exits_1(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    install(
+        "definer",
+        suites={"demo-v1": "leaving.suite"},
+        modules={"leaving/__init__.py": LEAVING, "leaving/suite/__init__.py": ""},
+    )
+    outcome = run(role(tmp_path))
+    assert outcome.code == 1, outcome.err
+    assert "importing the parent of leaving.suite: Out\n" in outcome.err
+
+
+def test_a_subject_raising_an_exit_that_cannot_be_described_fails_its_tests(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    install("subj", modules={"subj/__init__.py": LEAVING})
+    suite(install, ASKS)
+    outcome = run(claimant(tmp_path / "claimant", ["demo-v1"], name="subj"))
+    assert outcome.code == 1, outcome.err
+    assert "subject: importing subj: Out" in outcome.out
+
+
+def test_an_unexpected_failure_that_cannot_be_described_exits_1(
+    tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(start: Path) -> Path:
+        exec(LEAVING, {})  # noqa: S102 - the claimant's code, as a test fixture
+        raise AssertionError
+
+    monkeypatch.setattr(_cli, "find_root", fail)
+    outcome = run(tmp_path)
+    assert outcome.code == 1
+    assert outcome.err.startswith("error: charter: unexpected Out\n")

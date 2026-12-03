@@ -7,7 +7,8 @@ import inspect
 import os
 import re
 import sys
-from collections.abc import Iterable, Iterator, MutableMapping, Sequence
+import threading
+from collections.abc import Callable, Iterable, Iterator, MutableMapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
@@ -21,9 +22,10 @@ from _pytest.fixtures import FixtureFunctionDefinition
 import charter
 from charter import _plugin
 from charter._discovery import find_project, find_suites
-from charter._errors import CharterError, InvalidError
+from charter._errors import CharterError, InvalidError, describe
 from charter._manifest import Manifest, find_root, read_manifest
 from charter._plugin import RESERVED, Resolved, Run
+from charter._probe import probe_entries
 from charter._tally import Tally
 
 KIT_INI = Path(__file__).with_name("pytest.ini")
@@ -95,7 +97,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except BaseException as error:
         # Any other escape, a SystemExit(0) included, is the kit's failure, never a pass.
         _report(
-            f"charter: unexpected {type(error).__name__}: {error}",
+            f"charter: unexpected {describe(error)}",
             "report it: https://github.com/andronics/charter/issues",
         )
         return 1
@@ -115,7 +117,7 @@ def _run(cwd: Path, environ: MutableMapping[str, str]) -> int:
     # directory there would answer for a suite, the subject or a helper, and the verdict would
     # depend on where the command ran. It goes; the root is appended instead, so that the fixtures
     # module can import a helper beside it while an installed package still wins.
-    sys.path[:] = [entry for entry in sys.path if not _same_directory(entry, cwd)]
+    drop_inserted(sys.path, cwd)
     if str(root) not in sys.path:
         sys.path.append(str(root))
     try:
@@ -123,6 +125,19 @@ def _run(cwd: Path, environ: MutableMapping[str, str]) -> int:
     finally:
         sys.path[:] = saved
         sys.modules.pop(_FIXTURES_MODULE, None)
+
+
+def drop_inserted(path: list[str], cwd: Path) -> None:
+    """Take off the working directory where it stands only because the command runs there.
+
+    That is the entry `python -m` or `-c` put first, and any relative entry that is the working
+    directory (an empty or `.` PYTHONPATH part). A later absolute entry equal to it was put there
+    on purpose, by an editable install's `.pth` or PYTHONPATH, as `src/` is when the command runs
+    from it, and stays.
+    """
+    if path and not sys.flags.safe_path and _same_directory(path[0], cwd):
+        del path[0]
+    path[:] = [e for e in path if os.path.isabs(e) or not _same_directory(e, cwd)]
 
 
 def _same_directory(entry: str, directory: Path) -> bool:
@@ -134,7 +149,7 @@ def _same_directory(entry: str, directory: Path) -> bool:
 def _run_suites(
     root: Path, manifest: Manifest, cwd: Path, environ: MutableMapping[str, str]
 ) -> int:
-    suites = find_suites(manifest.contracts)
+    suites = find_suites(manifest.contracts, root)
     arguments = pytest_args(suites, root, cwd)
     for (name, path), argument in zip(suites.items(), arguments, strict=False):
         if "::" in argument or "[" in argument:
@@ -219,6 +234,10 @@ def _load_fixtures(root: Path) -> ModuleType | None:
     spec = importlib.util.spec_from_file_location(_FIXTURES_MODULE, path)
     if spec is None or spec.loader is None:  # pragma: no cover - a .py file always has a loader
         raise CharterError(f"{shown}: cannot be imported")
+    # Run in a new process first: here, an os._exit would end the run with no verdict.
+    refusal = probe_entries(root, [(_FIXTURES_MODULE, path)]).refusal()
+    if refusal is not None:
+        raise CharterError(f"{shown}: isn't imported: {refusal}")
     module = importlib.util.module_from_spec(spec)
     # Registered first, as an import would, so that dataclasses and pickling in it work.
     sys.modules[_FIXTURES_MODULE] = module
@@ -228,9 +247,15 @@ def _load_fixtures(root: Path) -> ModuleType | None:
         raise
     except BaseException as error:
         # SystemExit(0) would look like a pass, and a pytest skip or exit is a BaseException too.
-        raise CharterError(f"{shown}: importing it: {type(error).__name__}: {error}") from error
+        raise CharterError(f"{shown}: importing it: {describe(error)}") from error
     _check_fixtures(module, shown)
-    return module
+    # pytest registers a new module holding only the fixtures vetted: the claimant's own could
+    # offer a hook through a module __getattr__ and __dir__, or gain one once checked.
+    vetted = ModuleType(_FIXTURES_MODULE, module.__doc__)
+    for attribute, value in vars(module).items():
+        if isinstance(value, FixtureFunctionDefinition):
+            setattr(vetted, attribute, value)
+    return vetted
 
 
 def _fixtures_in(module: ModuleType) -> list[FixtureFunctionDefinition]:
@@ -330,3 +355,36 @@ def _discard_stdout() -> None:
         devnull = os.open(os.devnull, os.O_WRONLY)
         os.dup2(devnull, sys.stdout.fileno())
         os.close(devnull)
+
+
+def leave(command: Callable[[], int]) -> NoReturn:
+    """End the process with `command`'s exit code. Anything it lets escape exits 1, never 0.
+
+    The process exits as usual, exit hooks and coverage's data included, unless a thread that isn't
+    a daemon is still running: Python would wait for it, so it ends there with os._exit, once its
+    output is flushed. Not seen: an exit hook that ends the process itself.
+    """
+    try:
+        code = command()
+    except BaseException:  # the last guard: nothing it holds is safe to describe
+        code = 1
+        with contextlib.suppress(BaseException):
+            _say("error: charter: unexpected failure, not described")
+    code = code if type(code) is int and 0 <= code <= 255 else 1
+    if _threads_left():
+        for stream in (sys.stdout, sys.stderr):
+            with contextlib.suppress(BaseException):
+                stream.flush()
+        os._exit(code)
+    raise SystemExit(code)
+
+
+def _threads_left() -> bool:
+    """Whether a thread that isn't a daemon is still running: exit would wait for it."""
+    try:
+        main_thread = threading.main_thread()
+        return any(
+            t is not main_thread and t.is_alive() and not t.daemon for t in threading.enumerate()
+        )
+    except BaseException:  # its threads are the claimant's: when in doubt, don't wait
+        return True

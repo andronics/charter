@@ -319,8 +319,23 @@ Use the OpenTelemetry API only; the application picks the SDK and exporter. Setu
 ### "...: clause 6: cannot be imported, so its errors aren't checked: ..." (or "cannot be read once imported")
 
 The suite imports every module but `__main__`. The message ends with what it raised. Install every extra
-(`uv sync --all-extras`). A module for another platform, or a script kept inside the package, fails too: make it
-importable, or move it out.
+(`uv sync --all-extras`). A script kept inside the package fails too: make it importable, or move it out. A
+module for another platform passes when its import raises `ModuleNotFoundError` for a module only another
+platform builds (`import msvcrt`); an optional module a build may leave out (`_sqlite3`, `_tkinter`,
+`readline`) fails: guard it, or install a Python that has it.
+
+### "...: clause 6: no module is imported to check its errors: ..." (or "subject: PACKAGE isn't imported: ...")
+
+Clause 7's new process imports every module first, and nothing is imported in the runner's process unless it
+reported: the rest of the message says how it ended (`os._exit`, a crash, past 60 seconds). Clause 7's own
+findings name the module. Fix that; the subject and clause 6 are then checked.
+
+### "suite NAME: the parent of PACKAGE isn't imported: ..." or "tests/charter_fixtures.py: isn't imported: ..."
+
+The same gate, for a suite's parent packages and the fixtures module: a new process imported them first and
+ended before its report (`os._exit`, a crash) or ran past 60 seconds, so the runner didn't import them. Run
+`python -c "import PACKAGE"` (or the fixtures file) to see what it does; nothing may end the process on
+import.
 
 ### "...: clause 6: `...` is one of N base exceptions (...): ..."
 
@@ -396,7 +411,10 @@ The module imports its own suite. Move what both need into the module and have t
 Importing that module did work: every module but `__main__` is imported, including one nothing imports. Move
 the work into a function the application calls, a listed setup function for configuration. A module that
 raises without its environment reads it at import: clause 7's process has none. A warning is reported
-whatever its category, so a `DeprecationWarning` from a dependency's import counts too.
+whatever its category when it is attributed to one of the package's files: a dependency's own warning
+doesn't count, but one it gives with `stacklevel` pointing at your import does, as does one your module gives
+with a `stacklevel` past its own frame. The package's own files are compiled afresh, so a `SyntaxWarning` (an invalid escape such as `"\d"`: use a raw string) is found whatever the
+bytecode cache holds.
 
 ### "...: clause 7: importing wrote to stdout: ..." or "importing wrote to stderr: ..."
 
@@ -406,9 +424,9 @@ logger has no handler, so a module logging at import is found here.
 
 ### "...: clause 7: importing every module ended before its report, exit code N: ..." (or "the import exited N", "did not end within 60 s")
 
-A module called `os._exit` or crashed on import, an exit hook changed the exit code, or a thread that isn't a
-daemon was still running at exit; then a "started a thread" line names the module. Nothing may start on
-import.
+A module called `os._exit`, crashed or never finished on import (the message ends "while importing
+MODULE"), or an exit hook changed the exit code or never ended. A thread that isn't a daemon, left running,
+is reported as "started a thread" and isn't waited for. Nothing may start on import.
 
 ### "...: clause 7: no new Python process to import in: ..."
 

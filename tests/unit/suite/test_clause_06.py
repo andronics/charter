@@ -1,9 +1,11 @@
 """Clause 6: one exported base exception, and a category on every exception class."""
 
+import importlib.util
 from pathlib import Path
 
 import pytest
 
+from charter import _probe
 from charter._discovery import find_project
 from charter.suite._source import project_sources
 from charter.suite.test_clause_06_errors import check_errors, within
@@ -257,6 +259,51 @@ def test_a_module_that_cannot_be_imported_is_found(source: str, fragment: str) -
     violates(6, {**declaring("pytest"), OTHER: source}, fragment)
 
 
+def test_a_module_for_another_platform_is_left_out() -> None:
+    # msvcrt on Linux, posix on Windows: in the standard library's names, not on this platform.
+    foreign = next(
+        name
+        for name in ("msvcrt", "winreg", "_winapi", "posix", "fcntl", "termios")
+        if importlib.util.find_spec(name) is None
+    )
+    clean({OTHER: f"import {foreign}\n"})
+
+
+@pytest.mark.parametrize(
+    ("source", "fragment"),
+    [
+        ("import os\n\nos._exit(0)\n", "exit code 0"),
+        ("import os\n\nos.kill(os.getpid(), 9)\n", "exit code -9"),
+    ],
+    ids=["os-exit", "killed"],
+)
+def test_nothing_is_imported_here_unless_a_new_process_imported_it_first(
+    source: str, fragment: str
+) -> None:
+    why = "no module is imported to check its errors: importing every module ended before its"
+    violates(6, {OTHER: source}, f"{why} report, {fragment}")
+
+
+def test_nothing_more_is_imported_once_the_probe_refused() -> None:
+    # Naming a __main__ class's base would import demo_module.other, which ends the process.
+    main = (
+        f"from {PACKAGE}.other import Thing\n\n\nclass Failure(Thing):\n    category = 'failed'\n"
+    )
+    patch = {OTHER: "import os\n\nos._exit(0)\n", MAIN: main}
+    violates(6, patch, "no module is imported to check its errors")
+
+
+def test_a_module_an_optional_build_leaves_out_is_still_found() -> None:
+    source = "raise ModuleNotFoundError('no _sqlite3', name='_sqlite3')\n"
+    violates(6, {OTHER: source}, "cannot be imported, so its errors aren't checked")
+
+
+def test_an_import_that_never_ends_is_not_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_probe, "TIMEOUT", 1.0)
+    source = "import threading\n\nthreading.Event().wait()\n"
+    violates(6, {OTHER: source}, "importing every module did not end within 1 s")
+
+
 def test_a_keyboard_interrupt_on_import_escapes() -> None:
     with pytest.raises(KeyboardInterrupt):
         clean({OTHER: "raise KeyboardInterrupt\n"})
@@ -336,8 +383,9 @@ def test_a_name_is_within_a_package_by_whole_dotted_parts(
 
 
 def test_the_kit_meets_its_own_clause() -> None:
-    project = find_project(Path(__file__).parents[3])
-    findings = check_errors(project.package, project.suite_packages, project_sources(project))
+    root = Path(__file__).parents[3]
+    project = find_project(root)
+    findings = check_errors(root, project, project_sources(project))
     assert not findings, "\n".join(map(str, findings))
 
 

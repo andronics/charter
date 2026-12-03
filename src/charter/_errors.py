@@ -31,3 +31,18 @@ class ConflictError(CharterError):
     """Two things answer to one name."""
 
     category: ClassVar[Category] = "conflict"
+
+
+def describe(error: BaseException) -> str:
+    """`Type: message` for an error someone else raised, whose own `__str__` may raise too.
+
+    Any error from the message, a `SystemExit` included, gives the type alone: escaping, it would
+    replace the error being described, and a `SystemExit(0)` would end the run as a pass.
+    """
+    name = str.__str__(type.__dict__["__name__"].__get__(type(error)))
+    try:
+        return f"{name}: {error}"
+    except KeyboardInterrupt:
+        raise
+    except BaseException:
+        return name

@@ -1,6 +1,7 @@
 """Clause 8: imports are the standard library, the module and what it declares; never a kit."""
 
 import ast
+import sys
 from pathlib import Path
 
 import pytest
@@ -635,3 +636,20 @@ def test_known_gap_a_namespace_provider_whose_files_say_nothing_counts_as_used()
         "sibling/ns/definer/__init__.py": "",
     }
     passes({**patch, OTHER: "import ns.other\n"})
+
+
+def test_an_import_of_a_name_only_a_newer_python_has_passes() -> None:
+    passes({OTHER: "import sys\n\nif sys.version_info >= (3, 14):\n    import annotationlib\n"})
+
+
+# What the oldest Python the kit supports, 3.13, has; OTHER_PYTHONS holds every other one's
+# differences. This fails on a new Python whose standard library adds or drops a name.
+_FLOOR = Path(__file__).with_name("stdlib-3.13.txt")
+
+
+def test_every_standard_library_name_of_a_supported_python_is_known() -> None:
+    floor = frozenset(_FLOOR.read_text().split())
+    if sys.version_info[:2] == (3, 13):
+        assert sys.stdlib_module_names == floor
+    unknown = (sys.stdlib_module_names ^ floor) - clause_08.OTHER_PYTHONS
+    assert not unknown, f"add to OTHER_PYTHONS what this Python adds or drops: {sorted(unknown)}"

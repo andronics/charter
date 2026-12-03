@@ -1,11 +1,20 @@
 """Clause 7: importing does nothing, and nothing is released in `__del__` or an exit hook."""
 
+import importlib.util
+import py_compile
 import sys
+import tempfile
+import time
+import warnings
+from pathlib import Path
 
 import pytest
 
+from charter import _probe
+from charter._discovery import find_project
 from charter.suite import test_clause_07_lifecycle as clause_07
-from tests.unit.suite.builder import CONFIG, FILES, INIT, PACKAGE, SUITE
+from charter.suite._source import project_sources
+from tests.unit.suite.builder import CONFIG, DEPENDENCY, FILES, INIT, PACKAGE, SUITE, built
 from tests.unit.suite.harness import findings, passes, violates
 
 MAIN = f"src/{PACKAGE}/__main__.py"
@@ -286,12 +295,35 @@ def test_an_import_that_does_nothing_passes(patch: dict[str, str | None]) -> Non
     passes(patch, imported=True)
 
 
-def test_a_process_that_never_ends_names_the_module(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(clause_07, "TIMEOUT", 2.0)
+def test_a_thread_left_running_is_reported_without_waiting_for_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_probe, "TIMEOUT", 30.0)
     source = "import threading\n\nthreading.Thread(target=threading.Event().wait).start()\n"
+    started = time.monotonic()
     found = [str(f) for f in findings({OTHER: source}, imported=True)[7]]
-    assert any("did not end within 2 s" in f for f in found), found
-    assert any("importing demo_module.other started a thread" in f for f in found), found
+    assert time.monotonic() - started < 15
+    assert len(found) == 1, found
+    assert "importing demo_module.other started a thread" in found[0]
+
+
+@pytest.mark.parametrize(
+    ("source", "fragment"),
+    [
+        ("import threading\n\nthreading.Event().wait()\n", "did not end within 2 s"),
+        ("import os\n\nos._exit(0)\n", "ended before its report, exit code 0"),
+    ],
+    ids=["hang", "os-exit"],
+)
+def test_a_process_that_ends_without_its_report_names_the_module(
+    monkeypatch: pytest.MonkeyPatch, source: str, fragment: str
+) -> None:
+    monkeypatch.setattr(_probe, "TIMEOUT", 2.0)
+    patch = {OTHER: source, f"src/{PACKAGE}/zzz_after.py": ""}
+    where = (
+        f"other.py:1: clause 7: importing every module {fragment}, while importing {PACKAGE}.other"
+    )
+    violates(7, patch, where, imported=True)
 
 
 def test_output_without_a_newline_does_not_hide_the_report() -> None:
@@ -329,4 +361,78 @@ def test_a_python_that_cannot_start_is_a_finding(monkeypatch: pytest.MonkeyPatch
 def test_only_a_list_of_pairs_of_strings_is_a_report(
     report: str, problems: list[tuple[str, str]] | None
 ) -> None:
-    assert clause_07._problems(report) == problems
+    assert _probe.problems(report) == problems
+
+
+# A standard library module this platform lacks: msvcrt on Linux, posix on Windows.
+FOREIGN = next(
+    name
+    for name in ("msvcrt", "winreg", "_winapi", "posix", "fcntl", "termios")
+    if importlib.util.find_spec(name) is None
+)
+
+
+def test_a_module_for_another_platform_is_left_out() -> None:
+    passes({OTHER: f"import {FOREIGN}\n"}, imported=True)
+
+
+def test_a_module_that_is_not_there_is_still_found() -> None:
+    patch = {OTHER: "import demo_absent\n"}
+    violates(7, patch, "raised ModuleNotFoundError", also=(8,), imported=True)
+
+
+def _imported(patch: dict[str, str | None], compiled: bool = False) -> list[str]:
+    """Clause 7's import half alone: in this process, pytest makes every warning an error."""
+    with tempfile.TemporaryDirectory() as directory, built(Path(directory), patch) as root:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            if compiled:  # the bytecode cache holds every module, compiled before
+                for path in (root / "src").rglob("*.py"):
+                    py_compile.compile(str(path), doraise=True)
+            project = find_project(root)
+            sources = project_sources(project)
+        return [str(f) for f in clause_07.check_import(root, project, sources)]
+
+
+def test_a_dependencys_own_warning_on_import_is_not_the_modules() -> None:
+    dependency = f"site/{DEPENDENCY}/__init__.py"
+    source = "import warnings\n\nwarnings.warn('old', DeprecationWarning, stacklevel=1)\n"
+    assert _imported({dependency: source + FILES[dependency]}) == []
+
+
+def test_a_warning_given_while_compiling_is_found_whatever_the_cache_holds() -> None:
+    found = _imported({OTHER: "import re\n\nDIGITS = re.compile('\\d+')\n"}, compiled=True)
+    assert any("importing demo_module.other warned SyntaxWarning" in f for f in found), found
+
+
+def test_a_warning_given_past_the_modules_own_frame_is_the_modules() -> None:
+    source = "import warnings\n\nwarnings.warn('old', DeprecationWarning, stacklevel=2)\n"
+    found = _imported({OTHER: source})
+    assert any("importing demo_module.other warned DeprecationWarning" in f for f in found), found
+
+
+def test_only_the_packages_own_files_are_compiled_afresh() -> None:
+    # The bytecode cache serves everything else: recompiling the world can pass 60 seconds.
+    passes({OTHER: "import sys\n\nassert sys.pycache_prefix is None\n"}, imported=True)
+
+
+def test_a_module_an_optional_build_leaves_out_is_still_found() -> None:
+    source = "raise ModuleNotFoundError('no _sqlite3', name='_sqlite3')\n"
+    violates(7, {OTHER: source}, "raised ModuleNotFoundError: no _sqlite3", imported=True)
+
+
+def test_the_script_and_the_kit_agree_on_the_platform_only_modules() -> None:
+    spec = importlib.util.spec_from_file_location("_charter_script", _probe._SCRIPT)
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    assert script.PLATFORM_ONLY == _probe.PLATFORM_ONLY
+
+
+def test_the_probe_lists_the_modules_the_source_model_lists() -> None:
+    patch = {f"src/{PACKAGE}/plain/inner.py": "", MAIN: ""}
+    with tempfile.TemporaryDirectory() as directory, built(Path(directory), patch) as root:
+        project = find_project(root)
+        listed = [s.module for s in project_sources(project) if "__main__" not in s.module]
+        assert list(_probe.project_modules(project)) == listed
+        assert "demo_module.plain.inner" in listed

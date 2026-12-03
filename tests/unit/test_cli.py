@@ -3,9 +3,11 @@
 import os
 import subprocess
 import sys
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import NoReturn, cast
 
 import pytest
 
@@ -172,3 +174,81 @@ def test_fixtures_pytest_provides_are_found_on_classes_and_instances() -> None:
         pytest.Config, SimpleNamespace(pluginmanager=_Plugins([_LegacyAsAClass, _AsAnInstance()]))
     )
     assert _cli._provided_by_pytest(config, skip=()) == {"tmpdir", "tmpdir_factory"}
+
+
+class _Ended(Exception):
+    pass
+
+
+def _escape() -> int:
+    raise SystemExit(0)
+
+
+@pytest.mark.parametrize(
+    ("command", "code"),
+    [(lambda: 0, 0), (lambda: 5, 5), (_escape, 1), (lambda: 256, 1), (lambda: True, 1)],
+    ids=["pass", "conflict", "escape", "out-of-range", "not-an-int"],
+)
+def test_the_process_ends_with_the_commands_code_or_1(
+    monkeypatch: pytest.MonkeyPatch, command: Callable[[], int], code: int
+) -> None:
+    monkeypatch.setattr(os, "_exit", _never)
+    with pytest.raises(SystemExit) as ended:
+        _cli.leave(command)
+    assert ended.value.code == code
+
+
+def _never(status: int) -> NoReturn:
+    raise AssertionError(f"os._exit({status}) with no thread left running")
+
+
+def test_only_a_thread_left_running_ends_the_process_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ended: list[int] = []
+
+    def end(status: int) -> NoReturn:
+        ended.append(status)
+        raise _Ended
+
+    stop = threading.Event()
+    left = threading.Thread(target=stop.wait)
+    left.start()
+    monkeypatch.setattr(os, "_exit", end)
+    try:
+        with pytest.raises(_Ended):
+            _cli.leave(lambda: 5)
+    finally:
+        stop.set()
+        left.join()
+    assert ended == [5]
+
+
+def test_exit_hooks_run_when_nothing_is_left_running(tmp_path: Path) -> None:
+    script = (
+        "import atexit\n"
+        "atexit.register(print, 'the hook ran')\n"
+        "from charter._cli import leave\n"
+        "leave(lambda: 3)\n"
+    )
+    done = subprocess.run(  # noqa: S603 - this Python, the test's own script
+        [sys.executable, "-c", script], capture_output=True, text=True, check=False, cwd=tmp_path
+    )
+    assert (done.returncode, done.stdout) == (3, "the hook ran\n"), done.stderr
+
+
+@pytest.mark.parametrize(
+    ("path", "kept"),
+    [
+        (["{cwd}", "/a", "{cwd}"], ["/a", "{cwd}"]),
+        (["", "/a", "", ".", "./", "/b"], ["/a", "/b"]),
+        (["/a", "src", "{cwd}"], ["/a", "src", "{cwd}"]),
+    ],
+    ids=["python-m", "empty-and-dot", "others-stay"],
+)
+def test_only_the_working_directory_the_command_added_is_taken_off(
+    tmp_path: Path, path: list[str], kept: list[str]
+) -> None:
+    entries = [entry.format(cwd=tmp_path) for entry in path]
+    _cli.drop_inserted(entries, tmp_path)
+    assert entries == [entry.format(cwd=tmp_path) for entry in kept]
