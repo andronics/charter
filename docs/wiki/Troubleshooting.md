@@ -217,6 +217,20 @@ Write the scope record, or correct `record`: it is a file's path from the projec
 A `setup` entry doesn't name a function of the module. The rest of the line is one of the messages under
 [What the suite can't read](#what-the-suite-cant-read). The path is `pyproject.toml`; the line is always 1.
 
+### "...: clause 3: version '...' is below 1.0.0: ..." or "... is not SemVer: ..."
+
+A released module starts at 1.0.0 and has a three-part version; only exactly `0.0.0` passes before that.
+Ask release-please for the first release with a `Release-As: 1.0.0` commit footer.
+
+### "...: clause 3: [project] version is '...' but the installed distribution's is '...': ..."
+
+The installed metadata is stale, or the build writes another version. Run `uv sync` (`--reinstall-package
+NAME` if it stays).
+
+### "...: clause 3: the installed distribution has no version: ..."
+
+Its metadata is broken. Reinstall it with `uv sync --reinstall-package NAME`.
+
 ### "...: clause 4: `os....` outside a setup function; ..."
 
 The environment is imported or read outside a `setup` function's body. Take the value or the mapping as a
@@ -245,6 +259,38 @@ as a base.
 ### "...: clause 5: imports `opentelemetry.sdk`: ..." (or `opentelemetry.exporter`)
 
 Use the OpenTelemetry API only; the application picks the SDK and exporter. Setup functions are not exempt.
+
+### "...: clause 6: cannot be imported, so its errors aren't checked: ..." (or "cannot be read once imported")
+
+The suite imports every module but `__main__`. The message ends with what it raised. Install every extra
+(`uv sync --all-extras`). A module for another platform, or a script kept inside the package, fails too: make it
+importable, or move it out.
+
+### "...: clause 6: `...` is one of N base exceptions (...): ..."
+
+Give the module one base exception and derive each of those named from it.
+
+### "...: clause 6: the base exception `...` isn't exported: ..."
+
+Add the class's own name to the package's `__all__` and import it there under that name. An alias doesn't count.
+
+### "...: clause 6: `...` has no category: ..." (or "category is ...")
+
+Set `category` on the class, or on a base of it, to one of the five strings. A property or an attribute set
+in `__init__` doesn't count: the suite reads the class and builds no instance.
+
+### "...: clause 6: `class ...` inside a function derives from `...`: ..."
+
+Move the class to module or class level, where it can be found and checked. Any exception base counts,
+another package's included.
+
+### "...: clause 6: `...` in __main__ doesn't derive from the module's base exception, ..."
+
+Derive it from the base, which it imports. A `__main__` class can't be exported, so it can't be the base.
+
+### "...: clause 6: `...` in __main__ category can't be read from __main__: ..."
+
+`__main__` is never imported: write the category as a string in the class, or inherit it.
 
 ### "...: clause 8: imports `...`, from `...`: not the standard library or a declared dependency"
 

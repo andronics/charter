@@ -49,8 +49,8 @@ exit codes:
 """
 
 
-class _UsageError(Exception):
-    pass
+class _UsageError(InvalidError):
+    """A flag or argument the command doesn't take: `invalid`, from the command line."""
 
 
 class _Parser(argparse.ArgumentParser):

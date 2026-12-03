@@ -38,6 +38,22 @@ class SourceError(InvalidError):
     """The package's source, or a setup function the manifest names, can't be read."""
 
 
+def type_name(cls: type) -> str:
+    """A class's name as `type` itself holds it, running no metaclass or str subclass."""
+    return str.__str__(type.__dict__["__name__"].__get__(cls))
+
+
+def describe(error: BaseException) -> str:
+    """`Type: message` for an error the claimant raised, whose own `__str__` may raise too."""
+    name = type_name(type(error))
+    try:
+        return f"{name}: {error}"
+    except KeyboardInterrupt:
+        raise
+    except BaseException:
+        return name
+
+
 @dataclass(frozen=True)
 class Finding:
     """One place a module breaks a clause."""
@@ -195,6 +211,20 @@ class SourceFile:
             if node.id in names:
                 return frozenset(names[node.id] | stars)
         return frozenset({node.id} | stars)
+
+    def is_local(self, node: ast.expr) -> bool:
+        """Whether the name a chain starts with is bound below module level: a function's or
+        class's own, so the module's namespace says nothing of it."""
+        while isinstance(node, ast.Attribute):
+            node = node.value
+        if not isinstance(node, ast.Name):
+            return False
+        for depth, scope in enumerate(self._scopes(node)):
+            if depth and isinstance(scope, ast.ClassDef):
+                continue
+            if node.id in self._bindings.get(scope, {}):
+                return scope is not self.tree
+        return False
 
     def string_arguments(
         self, node: ast.AST, functions: frozenset[str], position: int, keyword: str | None = None
@@ -370,7 +400,9 @@ def resolve_setup(reference: str, sources: Sequence[SourceFile]) -> SetupFunctio
     except KeyboardInterrupt:
         raise
     except BaseException as error:  # sys.exit or a skip on import would otherwise look like a pass
-        raise SourceError(f"{reference!r}: cannot import {module_name}: {error!r}") from error
+        raise SourceError(
+            f"{reference!r}: cannot import {module_name}: {describe(error)}"
+        ) from error
     owner = module_name
     for part in qualname.split("."):
         try:
@@ -383,11 +415,12 @@ def resolve_setup(reference: str, sources: Sequence[SourceFile]) -> SetupFunctio
             raise SourceError(f"{reference!r}: {owner} has no attribute {part!r}") from None
         except BaseException as error:  # the claimant's __getattr__ may exit or skip
             raise SourceError(
-                f"{reference!r}: looking up {part!r} on {owner} raised {error!r}"
+                f"{reference!r}: looking up {part!r} on {owner} raised {describe(error)}"
             ) from error
         owner = f"{owner}.{part}"
-    if not isinstance(obj, FunctionType):
-        raise SourceError(f"{reference!r}: not a function but {type(obj).__name__}")
+    # type(), not isinstance, which runs a __class__ property; FunctionType has no subclass.
+    if type(obj) is not FunctionType:
+        raise SourceError(f"{reference!r}: not a function but {type_name(type(obj))}")
     if obj.__code__.co_name == "<lambda>":
         raise SourceError(f"{reference!r}: a lambda has no body to exempt; use def")
     source, node = _find_def(reference, obj, sources)

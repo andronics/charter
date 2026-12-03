@@ -23,8 +23,10 @@ How charter works inside: for contributors, reviewers and AI assistants. User-fa
 | `charter/pytest.ini` | The only pytest configuration a run reads: `xfail_strict`, and a summary of every non-pass |
 | `charter/suite/` | `charter-v1`'s suite: one test module per clause, each asserting that a pure function's list of findings is empty |
 | `charter/suite/test_clause_01_record.py` | Clause 1: the scope record exists, each `setup` entry resolves |
+| `charter/suite/test_clause_03_versioning.py` | Clause 3: the installed version, read with its own PEP 440 pattern, and a static one in `pyproject.toml` |
 | `charter/suite/test_clause_04_configuration.py` | Clause 4: environment reads outside setup functions |
 | `charter/suite/test_clause_05_observability.py` | Clause 5: output configuration outside setup functions; OpenTelemetry SDK and exporter imports and requirements |
+| `charter/suite/test_clause_06_errors.py` | Clause 6: imports every module the source model lists, reads its exception classes through `type` so that none of the claimant's code runs, and scans functions for class statements |
 | `charter/suite/test_clause_07_lifecycle.py` | Clause 7's source half: `__del__` and `atexit` |
 | `charter/suite/test_clause_08_dependencies.py` | Clause 8: the import walk, `dependencies` mapping each import name to the installed distributions that provide it (`top_levels` reads a distribution's files and editable `.pth`), uninstalled requirements and cycles; `check_dependencies` is what both the shipped test and the unit harness run |
 | `charter/suite/_metadata.py` | A distribution's `Requires-Dist`, read without `packaging`: name, requested extras, and a three-valued reading of the marker's `extra` (gated, or active for given extras) |
