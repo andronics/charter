@@ -15,6 +15,11 @@ a marker must be installed.
 No declared dependency may depend back on the module, through `Requires-Dist` at any depth, except
 through an edge that only an extra nobody on the path requests brings. A distribution that isn't
 installed isn't followed. Not seen: an import by call of a name that is relative or computed.
+No requirement that an install without extras may bring is on `charter`, nor on another
+distribution that publishes a suite unless the module imports something of it: a module that also
+defines a role, or an API package, is depended on for its code. One that isn't installed isn't
+known to publish a suite.
+
 `TYPE_CHECKING` blocks are exempt. That the record names each dependency is left to review.
 """
 
@@ -336,6 +341,44 @@ def _within(name: str, packages: tuple[str, ...]) -> str | None:
     return next((p for p in packages if f"{name}.".startswith(f"{p}.")), None)
 
 
+def check_run_time(
+    root: Path, project: Project, sources: Sequence[SourceFile], known: Dependencies
+) -> list[Finding]:
+    """Every requirement on the kit, or on a suite's distribution nothing imports, ungated."""
+    used: set[str] = set()
+    for source in sources:
+        for node in ast.walk(source.tree):
+            if source.in_type_checking(node):
+                continue
+            for name in source.imported(node):
+                top = name.split(".")[0]
+                # Its own name too: all that's known of a distribution that can't be read.
+                used |= {normalised(top), *known.providers.get(top, frozenset())}
+    findings = set()
+    for requirement in declared_requirements(project):
+        if requirement.extra_gated:
+            continue
+        if requirement.key == _KIT:
+            why = "a kit: nothing depends at run time on a kit"
+        elif requirement.key not in used and _publishes_a_suite(requirement.name):
+            why = (
+                "which publishes a suite and the module imports nothing of it: nothing depends"
+                " at run time on a suite"
+            )
+        else:
+            continue
+        message = f"declares `{requirement.name}`, {why}; move it to a development dependency"
+        findings.add(message)
+    return [Finding(root / "pyproject.toml", 1, 8, message) for message in sorted(findings)]
+
+
+def _publishes_a_suite(name: str) -> bool:
+    try:
+        return bool(distribution(name).entry_points.select(group=GROUP))
+    except PackageNotFoundError:
+        return False
+
+
 def check_installed(root: Path, project: Project) -> list[Finding]:
     """Every declared requirement without a marker that isn't installed: nothing maps it."""
     findings = []
@@ -407,11 +450,16 @@ def _path_back(start: Requirement, own: str) -> list[str] | None:
 def check_dependencies(
     root: Path, project: Project, sources: Sequence[SourceFile]
 ) -> list[Finding]:
-    """Uninstalled declarations and every import: what the shipped test and the harness run."""
+    """Declarations and every import: what the shipped test and the harness run."""
+    known = dependencies(project)
     imports = check_imports(
-        sources, project.package, project.suite_packages, installed_suites(), dependencies(project)
+        sources, project.package, project.suite_packages, installed_suites(), known
     )
-    return [*check_installed(root, project), *imports]
+    return [
+        *check_installed(root, project),
+        *check_run_time(root, project, sources, known),
+        *imports,
+    ]
 
 
 def test_every_import_is_allowed(project_root: Path, project: Project) -> None:

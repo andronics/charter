@@ -40,7 +40,11 @@ def _clause_02(root: Path, manifest: Manifest, project: Project) -> list[Finding
     subject = importlib.import_module(project.package)
     sources = project_sources(project)
     found = exports(subject, project.package, sources)
-    return [*clause_02.check_exports(found), *clause_02.check_snapshot(root, found, sources)]
+    return [
+        *clause_02.check_exports(found),
+        *clause_02.check_snapshot(root, found, sources),
+        *clause_02.check_annotations(found, sources),
+    ]
 
 
 def _clause_03(root: Path, manifest: Manifest, project: Project) -> list[Finding]:
@@ -131,13 +135,18 @@ def _listed(found: dict[int, list[Finding]]) -> str:
 
 
 def violates(
-    clause: int, patch: Patch, fragment: str, also: Iterable[int] = (), imported: bool = False
+    clause: int,
+    patch: Patch,
+    fragment: str,
+    also: Iterable[int] = (),
+    imported: bool = False,
+    resnapshot: bool = False,
 ) -> None:
     """`clause`'s check reports `fragment`, under its own number, and every other stays clean.
 
     `also` names clauses that may report too: what clause 7 sees on import, clause 5 may read.
     """
-    found = findings(patch, clause, imported)
+    found = findings(patch, clause, imported, resnapshot)
     reported = [f for f in found.get(clause, []) if f.clause == clause and fragment in str(f)]
     assert reported, f"clause {clause} didn't report {fragment!r}:\n{_listed(found)}"
     allowed = {clause, *also}

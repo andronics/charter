@@ -1,4 +1,9 @@
-"""Clause 5: nothing prints or configures logging outside setup (design record 0001).
+"""Clause 5: nothing prints, configures logging or uses another logger outside setup (record 0001).
+
+A module logs through `logging.getLogger(__name__)` or a logger under it, so the root logger (the
+`logging` module's level functions, `logging.root`, `getLogger()`) and a literal name outside the
+package are findings. A name that isn't a literal is trusted, and `.parent`, `.root`, `manager` or
+`getLogger` bound to another name are not seen.
 
 OpenTelemetry's SDK and exporters are never imported, in setup functions either, nor declared as
 dependencies. Read, never run, so these are not seen: a bound method called by another name,
@@ -37,6 +42,14 @@ _FUNCTIONS = frozenset(
         "logging.config.fileConfig",
     }
 )
+# What logs through, or is, the root logger.
+_ROOT = frozenset(
+    f"logging.{name}"
+    for name in (
+        *("critical", "debug", "error", "exception", "fatal", "info", "log", "warn", "warning"),
+        "root",
+    )
+)
 _METHODS = frozenset({"addHandler", "removeHandler", "setLevel", "setFormatter"})
 _ATTRIBUTES = frozenset({"handlers", "propagate"})
 # Every method of list that changes it in place.
@@ -46,6 +59,7 @@ _LOGGERS = frozenset({"logging.Logger", "logging.RootLogger"})
 _FORBIDDEN_DISTRIBUTIONS = re.compile(r"opentelemetry_(sdk|exporter)(_|$)")
 _FORBIDDEN = ("opentelemetry.sdk", "opentelemetry.exporter")
 _ADVICE = "outside a setup function; the application configures output"
+_OWN_LOGGER = "outside a setup function; log through logging.getLogger(__name__)"
 
 
 def check_output(sources: Sequence[SourceFile], setup: Sequence[SetupFunction]) -> list[Finding]:
@@ -66,9 +80,9 @@ def _output(source: SourceFile, node: ast.AST) -> list[str]:
     messages: list[str] = []
     if isinstance(node, ast.ImportFrom):
         # Imported, it can be re-exported and called by another module, where it isn't seen.
-        messages += [
-            f"`{name}` {_ADVICE}" for name in sorted(set(source.imported(node)) & _FUNCTIONS)
-        ]
+        imported = set(source.imported(node))
+        messages += [f"`{name}` {_ADVICE}" for name in sorted(imported & _FUNCTIONS)]
+        messages += [f"`{name}` {_OWN_LOGGER}" for name in sorted(imported & _ROOT)]
     if isinstance(node, ast.Attribute) or (
         isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
     ):
@@ -76,6 +90,8 @@ def _output(source: SourceFile, node: ast.AST) -> list[str]:
         if names & _PRINT:
             messages.append("`print`: log through logging.getLogger(__name__)")
         messages += [f"`{name}` {_ADVICE}" for name in names & _FUNCTIONS]
+        messages += [f"`{name}` {_OWN_LOGGER}" for name in names & _ROOT]
+    messages += _other_logger(source, node)
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
         method = node.func.attr
         target = node.func.value
@@ -98,6 +114,25 @@ def _output(source: SourceFile, node: ast.AST) -> list[str]:
         ):
             messages.append(f"sets `.{target.attr}` {_ADVICE}")
     return messages
+
+
+def _other_logger(source: SourceFile, node: ast.AST) -> list[str]:
+    """A `getLogger` call for the root logger, or for a literal name outside the package."""
+    if not (
+        isinstance(node, ast.Call) and "logging.getLogger" in source.qualified_names(node.func)
+    ):
+        return []
+    # `**options` may name it: unknown, as any other expression is.
+    given = [*node.args[:1], *(k.value for k in node.keywords if k.arg in ("name", None))]
+    name = given[0] if given else ast.Constant(None)
+    if not (isinstance(name, ast.Constant) and isinstance(name.value, str | None)):
+        return []
+    if name.value is None or name.value == "":
+        return [f"`getLogger` gives the root logger {_OWN_LOGGER}"]
+    package = source.module.partition(".")[0]
+    if f"{name.value}.".startswith(f"{package}."):
+        return []
+    return [f"`getLogger({name.value!r})` names a logger that isn't the module's, {_OWN_LOGGER}"]
 
 
 def _own(source: SourceFile, attribute: ast.Attribute) -> bool:

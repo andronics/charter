@@ -487,7 +487,57 @@ def test_what_isnt_a_cycle_back_to_the_module_passes(patch: dict[str, str | None
     ids=["import", "from", "deferred", "call"],
 )
 def test_importing_the_kit_is_found_even_when_declared(source: str) -> None:
-    violates(8, {**declaring("charter"), OTHER: source}, "a kit")
+    # Declared in an extra, so that only the import is wrong.
+    violates(8, {**declaring("charter; extra == 'x'"), OTHER: source}, "a kit")
+
+
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        "charter",
+        "Charter>=0",
+        "charter; python_version >= '3'",
+        "charter; extra == 'x' or os_name != ''",
+    ],
+    ids=["bare", "versioned", "platform-marker", "not-only-an-extra"],
+)
+def test_the_kit_as_a_run_time_requirement_is_found(requirement: str) -> None:
+    violates(8, declaring(requirement), "nothing depends at run time on a kit")
+
+
+def test_the_kit_in_an_extra_passes() -> None:
+    passes(declaring("charter; extra == 'suite'", "charter; extra == 'dev' and os_name != ''"))
+
+
+# A distribution that publishes a suite, as a role definer or a clause 10 API package does.
+DEFINER = installed(
+    "definer", "definer/__init__.py", entry_points="[charter.suites]\nrole-v1 = definer.suite\n"
+)
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["", "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    import definer\n"],
+    ids=["never-imported", "type-checking-only"],
+)
+def test_a_run_time_requirement_on_a_suite_nothing_imports_is_found(source: str) -> None:
+    violates(8, {**declaring("definer"), **DEFINER, OTHER: source}, "`definer`, which publishes")
+
+
+@pytest.mark.parametrize(
+    ("requirement", "source"),
+    [
+        # A module below this one that also defines a role: its code is what's depended on.
+        ("definer", "import definer\n"),
+        ("definer", "def f() -> None:\n    from definer import thing\n"),
+        ("definer; extra == 'suite'", ""),
+    ],
+    ids=["imported", "imported-late", "extra"],
+)
+def test_a_definer_whose_code_is_used_or_that_an_extra_brings_passes(
+    requirement: str, source: str
+) -> None:
+    passes({**declaring(requirement), **DEFINER, OTHER: source})
 
 
 @pytest.mark.parametrize(

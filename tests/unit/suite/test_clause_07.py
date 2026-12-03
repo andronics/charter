@@ -242,7 +242,8 @@ HELD = "import os\nimport sys\nimport weakref\n\n\nclass _Held:\n    pass\n\n\n_
     ],
 )
 def test_what_importing_does_is_found(source: str, fragment: str) -> None:
-    violates(7, {OTHER: source}, fragment, imported=True)
+    # Clause 5 may read the root logger where clause 7 sees it changed.
+    violates(7, {OTHER: source}, fragment, also=(5,), imported=True)
 
 
 def test_print_on_import_is_found_by_both_halves_of_the_suite() -> None:

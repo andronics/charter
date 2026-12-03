@@ -120,6 +120,77 @@ def test_logging_configuration_outside_setup_is_found(source: str, name: str) ->
     violates(5, {OTHER: source}, name)
 
 
+LEVELS = ("debug", "info", "warning", "warn", "error", "exception", "critical", "fatal")
+
+
+@pytest.mark.parametrize(
+    ("source", "fragment"),
+    [
+        *((f"import logging\n\nlogging.{name}('x')\n", f"logging.{name}") for name in LEVELS),
+        ("import logging\n\nlogging.log(10, 'x')\n", "logging.log"),
+        ("from logging import warning\n", "logging.warning"),
+        ("from logging import *\n\nerror('x')\n", "logging.error"),
+        ("import logging\n\nlogging.root.warning('x')\n", "logging.root"),
+        ("import logging as log\n\nroot = log.root\n", "logging.root"),
+        ("from logging import root\n", "logging.root"),
+        ("import logging\n\nlogging.getLogger()\n", "the root logger"),
+        ("import logging\n\nlogging.getLogger(None)\n", "the root logger"),
+        ("import logging\n\nlogging.getLogger('')\n", "the root logger"),
+        ("from logging import getLogger\n\ngetLogger(name=None)\n", "the root logger"),
+        ("import logging\n\nlogging.getLogger('fixed.name')\n", "'fixed.name'"),
+        ("import logging\n\nlogging.getLogger(name='urllib3')\n", "'urllib3'"),
+        (f"import logging\n\nlogging.getLogger('{PACKAGE}_x')\n", f"'{PACKAGE}_x'"),
+    ],
+)
+def test_logging_through_anything_but_the_modules_logger_is_found(
+    source: str, fragment: str
+) -> None:
+    violates(5, {OTHER: source}, fragment)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        LOGGER + "log.warning('x')\nlog.log(10, 'x')\nlog.getChild('http').error('x')\n",
+        "import logging\n\nlogging.getLogger(__name__ + '.x').info('x')\n",
+        "import logging\n\nlogging.getLogger(f'{__name__}.x')\nlogging.getLogger(__package__)\n",
+        "import logging\n\nlogging.getLogger(__name__.partition('.')[0])\n",
+        f"import logging\n\nlogging.getLogger('{PACKAGE}')\nlogging.getLogger('{PACKAGE}.a')\n",
+        "import logging\n\nlogging.LoggerAdapter(logging.getLogger(name=__name__), {})\n",
+        "import math\n\nmath.log(2)\n",
+    ],
+    ids=["child", "suffixed", "formatted", "top-level", "own-literal", "adapter", "other-log"],
+)
+def test_the_modules_logger_and_those_derived_from_it_pass(source: str) -> None:
+    passes({OTHER: source})
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "    import logging\n\n    logging.warning('x')\n",
+        "    import logging\n\n    logging.root.info(logging.getLogger())\n",
+        "    from logging import getLogger\n\n    getLogger('urllib3')\n",
+    ],
+    ids=["level-call", "root", "fixed-name"],
+)
+def test_a_setup_function_may_use_any_logger(body: str) -> None:
+    passes(in_setup(body))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import logging\n\nNAME = 'fixed'\nlogging.getLogger(NAME)\n",
+        "import logging\n\nget = logging.getLogger\nget('fixed')\n",
+        LOGGER + "log.parent\n",
+    ],
+    ids=["name-in-a-variable", "bound", "parent"],
+)
+def test_known_gap_another_logger_reached_indirectly_passes(source: str) -> None:
+    passes({OTHER: source})
+
+
 def test_a_default_of_a_setup_function_is_not_exempt() -> None:
     source = FILES[CONFIG].replace("(environ:", "(out: object = print, environ:")
     # A new parameter of an exported function changes the surface too.
@@ -331,7 +402,7 @@ def test_self_in_a_logger_subclass_and_any_other_receiver_are_found(source: str,
         "    def mute(self) -> None:\n        self.propagate = False\n",
         # `self` that is a logger: rebound, or a parameter outside any class.
         "import logging\n\n\nclass C:\n    def f(self) -> None:\n"
-        "        self = logging.getLogger()  # type: ignore[assignment]\n"
+        "        self = logging.getLogger(__name__)  # type: ignore[assignment]\n"
         "        self.handlers = []\n",
         "def mute(self: object) -> None:\n    self.propagate = False  # type: ignore\n",
     ],
@@ -344,7 +415,7 @@ def test_known_gap_self_that_is_a_logger_passes(source: str) -> None:
 @pytest.mark.parametrize(
     "source",
     [
-        LOGGER + "log.disabled = True\nlogging.root.level = 10\n",
+        LOGGER + "log.disabled = True\nlog.level = 10\n",
         LOGGER + "attach = log.addHandler\nattach(logging.NullHandler())\n",
         LOGGER + "getattr(log, 'setLevel')(10)\n",
         "import sys\n\nsys.stdout.write('hello')\n",

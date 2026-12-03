@@ -172,6 +172,55 @@ def entry(obj: object, sources: Sequence[SourceFile]) -> Entry:
     return {"kind": type(obj).__qualname__}
 
 
+@dataclass(frozen=True)
+class Definition:
+    """The defs a caller of one exported function or public method sees."""
+
+    name: str  # "" for the function itself, ".method" for a class's
+    source: SourceFile
+    nodes: Sequence[FunctionNode]
+    method: bool  # in a class body, so its first parameter may be self or cls
+
+
+def definitions(obj: object, sources: Sequence[SourceFile]) -> list[Definition]:
+    """The defs behind one export: its overloads where it has them, else its def.
+
+    As `entry` reads it, and so may run the claimant's code.
+    """
+    if issubclass(type(obj), type):
+        node = _class_node(cast(type, obj), sources)
+        if node is None:
+            return []
+        source = next(s for s in sources if any(n is node for n in ast.walk(s.tree)))
+        methods: dict[str, list[FunctionNode]] = {}
+        for statement in _members(node.body):
+            if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and _public(
+                statement.name, dunder=True
+            ):
+                methods.setdefault(statement.name, []).append(statement)
+        return [
+            Definition(
+                f".{name}", source, [n for n in nodes if _overload(source, n)] or nodes, True
+            )
+            for name, nodes in methods.items()
+        ]
+    if isinstance(obj, MethodType):
+        obj = obj.__func__
+    function = inspect.unwrap(obj) if callable(obj) else obj
+    if not isinstance(function, FunctionType):
+        return []
+    located = locate_function(function, sources)
+    if located is None:
+        return []
+    source, found = located
+    method = source.enclosing_class(found) is not None
+    return [Definition("", source, _overloads(source, found) or [found], method)]
+
+
+def _overload(source: SourceFile, node: FunctionNode) -> bool:
+    return any(source.qualified_names(d) & _OVERLOAD for d in node.decorator_list)
+
+
 def _class_node(cls: type, sources: Sequence[SourceFile]) -> ast.ClassDef | None:
     """The class statement, by its module and `__firstlineno__`, or, when `__module__` was
     reassigned, by its name and first line in any file of the package: one of them, or none."""
@@ -212,7 +261,7 @@ def _overloads(source: SourceFile, node: FunctionNode) -> list[FunctionNode]:
                     if isinstance(other, ast.FunctionDef | ast.AsyncFunctionDef)
                     and other is not node
                     and other.name == node.name
-                    and any(source.qualified_names(d) & _OVERLOAD for d in other.decorator_list)
+                    and _overload(source, other)
                 ]
     return []
 
