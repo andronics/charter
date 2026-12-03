@@ -217,6 +217,72 @@ Write the scope record, or correct `record`: it is a file's path from the projec
 A `setup` entry doesn't name a function of the module. The rest of the line is one of the messages under
 [What the suite can't read](#what-the-suite-cant-read). The path is `pyproject.toml`; the line is always 1.
 
+### "...: clause 4: `os....` outside a setup function; ..."
+
+The environment is imported or read outside a `setup` function's body. Take the value or the mapping as a
+parameter of a setup function (`resolve(environ=None)`) and read it in the body: a default such as
+`environ=os.environ` runs at import, so it is outside. Move `from os import environ` into the body too, or
+`import os`. If the function should be exempt, list it in `setup`; a helper it calls is not.
+
+### "...: clause 5: `print`: ..."
+
+Log through `logging.getLogger(__name__)`. Output that is the module's job belongs in a listed setup function.
+
+### "...: clause 5: `...` outside a setup function; ..." or "...: clause 5: sets `...` outside ..."
+
+Leave handlers, levels, formats and propagation to the application, or move the code into a listed setup
+function that exists to configure them. Importing `basicConfig`, `disable`, `dictConfig` or `fileConfig` by
+name is found too: import it in the setup function's body. The suite can't tell a logger from another
+object, so a `setLevel` method, or a `handlers` or `propagate` attribute of something other than `self`, is
+found too: rename it. `self.handlers` and `self.propagate` are found only in a class with `logging.Logger`
+as a base.
+
+### "...: clause 5: declares `opentelemetry-...`: ..."
+
+`Requires-Dist` names the OpenTelemetry SDK, an SDK extension or an exporter, in an extra too. Depend on
+`opentelemetry-api` and leave the SDK and exporter to the application.
+
+### "...: clause 5: imports `opentelemetry.sdk`: ..." (or `opentelemetry.exporter`)
+
+Use the OpenTelemetry API only; the application picks the SDK and exporter. Setup functions are not exempt.
+
+### "...: clause 8: imports `...`, from `...`: not the standard library or a declared dependency"
+
+The distributions named provide that import, and none is declared: often one another dependency brings.
+Add the one you use to `[project] dependencies` and name it, with its reason, in the scope record; then
+`uv sync`. A development dependency group doesn't count. For an import only annotations need, put it under
+`if TYPE_CHECKING:`.
+
+### "...: clause 8: imports `...`: no installed distribution provides it"
+
+Nothing installed provides the name. Declare and install the dependency. If the message goes on to name
+declared dependencies that can't be read, one of them may provide it, and each answers only to its own
+name. One "declared but not installed" was left out by an extra or a marker: install it
+(`uv sync --all-extras`) and its import names are read. One "installed, but naming nothing the suite
+reads" is usually an editable install through a finder the suite doesn't know: install it as a wheel
+where the suite runs, or import it by its distribution's name. For a package beside `tests` or
+`scripts` at an editable repository root, give it an `__init__.py`.
+
+### "...: clause 8: declares `...`, which isn't installed: ..."
+
+A requirement without a marker isn't installed, so its import names and its own dependencies can't be read.
+Run `uv sync`.
+
+### "...: clause 8: `...` depends back on `...`: A -> B -> ..."
+
+A declared dependency requires the module, directly or through the chain shown, so the two are one release.
+Move what both need below them both. A requirement only an extra brings (`; extra == "..."`) is followed
+only when the requirement leading to it asks for that extra (`middle[plugins]`).
+
+### "...: clause 8: imports `...`: nothing depends at run time on a kit" (or "a suite")
+
+`charter` and every suite package are development dependencies only. Meet a contract by shape, without
+importing it, or use what you need under `if TYPE_CHECKING:`.
+
+### "...: clause 8: imports `...`, its own suite: only the suite may"
+
+The module imports its own suite. Move what both need into the module and have the suite import it.
+
 ### "...: clause 7: `__del__`: ..."
 
 The source spells `__del__`: a method, an assignment to it, or `setattr` with that string. Release the
@@ -228,7 +294,8 @@ Nothing is released in an exit hook, setup functions included. Have the applicat
 
 ## What the suite can't read
 
-The charter-v1 suite reads the claimant's source and its `setup` entries. These messages fail a test:
+The charter-v1 suite reads the claimant's source and its `setup` entries. These messages fail a test. A
+`setup` entry that fails exempts nothing, so clauses 4 and 5 may report its body as well:
 
 ### "PACKAGE: no installed package"
 

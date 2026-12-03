@@ -100,10 +100,30 @@ the other clauses of [the charter](https://github.com/andronics/charter/blob/mai
 | Clause | Checked | Not seen |
 |---|---|---|
 | 1 | The file `record` names exists; each `setup` entry names a function of the module (this imports the package and the module named) | What the record says |
+| 4 | No `os.environ`, `os.environb`, `os.getenv` or `os.getenvb`, imported or used, and no `from os import *`, outside the body of a `setup` function. A listed function's defaults and decorators, and the helpers it calls, are outside it | Indirect reads: `getattr(os, "environ")`, `os.path.expandvars` and `expanduser`, `os` assigned to another name, `import_module("os")`. That values arrive as typed records |
+| 5 | Outside the body of a `setup` function: no use of the builtin `print`; no `logging.basicConfig`, `logging.disable`, `dictConfig` or `fileConfig`, used or imported by name (so a re-export can't hide one); no call of a method named `addHandler`, `removeHandler`, `setLevel` or `setFormatter`, or of a list method that changes `.handlers` (`append`, `extend`, `insert`, `remove`, `pop`, `clear`, `reverse`, `sort`); no `.handlers` or `.propagate` set or deleted. Anywhere, setup functions and `TYPE_CHECKING` blocks included: no import of `opentelemetry.sdk` or `opentelemetry.exporter`, and no `Requires-Dist` (extras included) on `opentelemetry-sdk`, its extensions or an `opentelemetry-exporter-*`. The receiver's type isn't known, so those methods and attributes are found on any object, except `.handlers` and `.propagate` of `self` itself, which are a class's own unless the class names `logging.Logger` or `logging.RootLogger` as a base | A bound method called by another name, `getattr`, `disabled`, `level`, `captureWarnings`, `sys.stdout`, another library's `print`. `self.handlers` or `self.propagate` of a Logger subclass through a base of its own or a name assigned from `logging.Logger`, or of a `self` that is rebound or outside a class. Secrets in records |
+| 8 | Every import, at any depth, and `import_module` or `__import__` given an absolute literal (and, for `__import__`, no level or a literal 0): the standard library, the module itself or a declared dependency (`Requires-Dist`, extras included; see below). Never `charter`, an installed suite's package, or the module's own suite. `TYPE_CHECKING` blocks are exempt. Each declared requirement without a marker is installed. No declared dependency's `Requires-Dist`, followed at any depth, reaches the module; an edge whose marker can't hold without an extra is followed only when the requirement before it requests that extra (`middle[plugins]`) | A relative or computed name given by call. A cycle through a distribution that isn't installed. That the record names each dependency |
 | 7, source only | No `__del__` spelled as a name anywhere (a def, `X.__del__ = f`, a keyword) or given to `setattr` as a literal; no import of `atexit`, `__import__`, `importlib.__import__` and `importlib.import_module` given the literal `"atexit"` (as `name=` too) included. Setup functions and `TYPE_CHECKING` blocks are not exempt | `weakref.finalize`, signal handlers, `__del__` given as a string any other way. What importing does isn't checked yet |
 
 Every `.py` file of the package is read, `__main__.py` included, except the suites the module publishes
-itself. A failure lists each place as `path:line: clause N: <why>`.
+itself. A failure lists each place as `path:line: clause N: <why>`. A `setup` entry that doesn't resolve
+(clause 1) exempts nothing.
+
+For clause 8, each top-level name an import uses is mapped to the installed distributions that provide it:
+`importlib.metadata.packages_distributions()`, then each declared distribution's recorded files, and its
+top-level `.pth` files for an editable install. A directory listed there gives its packages and modules;
+at a repository root (a `pyproject.toml`, `setup.py` or `setup.cfg` beside them) only those with
+`__init__.py`, less the helpers setuptools leaves out of a flat layout (`tests`, `scripts`, `docs` and the
+like). A redirector gives the names it maps, when setuptools, editables, meson-python or
+scikit-build-core wrote it; any other finder gives none. The module's own `.pth` gives nothing. So PyYAML
+provides `yaml`. The import passes when any provider
+is declared, which lets one declared distribution of a namespace package such as `opentelemetry` through.
+Names are compared lower-cased, with `-` and `.` as `_`. Every other import is reported, naming the
+distributions that provide it. A declared dependency that can't be read (its marker or extra left it
+uninstalled, or nothing it installs names an import) answers only to its own name, in any case:
+`import my_lib` passes for a declared `my.lib`, `import PyQt6` for `PyQt6`, and any other name is
+reported, the message naming the dependencies it couldn't read. Install
+every extra in the environment the suite runs in (`uv sync --all-extras`) so that each one is read.
 
 ## The manifest
 

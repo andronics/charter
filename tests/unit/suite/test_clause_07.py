@@ -92,7 +92,7 @@ def test_a_setup_function_is_not_exempt_from_atexit() -> None:
 
 def test_a_setup_function_is_not_exempt_from_del() -> None:
     body = FILES[CONFIG].replace(
-        "    source = os.environ", "    Config.__del__ = print\n    source = os.environ"
+        "    source = os.environ", "    Config.__del__ = len\n    source = os.environ"
     )
     violates(7, {CONFIG: body}, "config.py:12: clause 7: `__del__`")
 
@@ -117,7 +117,7 @@ def test_a_finding_names_the_line_of_each_place() -> None:
         "def setattr(*args: object) -> None:\n    pass\n\n\nsetattr(object, '__del__', None)\n",
         "from . import config as atexit\n",
         "from .atexit import register\n",
-        "import atexit_like\n",
+        "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    import atexit_like\n",
     ],
     ids=[
         "docstring",
@@ -140,7 +140,7 @@ def test_the_claimants_own_suite_is_not_bound() -> None:
 
 
 def test_known_gap_weakref_finalize_releases_at_collection_or_exit_and_passes() -> None:
-    passes({OTHER: "import weakref\n\n\nweakref.finalize(object, print)\n"})
+    passes({OTHER: "import weakref\n\n\nweakref.finalize(object, len)\n"})
 
 
 def test_known_gap_a_signal_handler_can_release_on_exit_and_passes() -> None:
@@ -151,8 +151,8 @@ def test_known_gap_a_signal_handler_can_release_on_exit_and_passes() -> None:
     "source",
     [
         "NAME = '__' + 'del__'\nsetattr(object, NAME, None)\n",
-        "Held = type('Held', (), {'__del__': print})\n",
-        "type.__setattr__(object, '__del__', print)\n",
+        "Held = type('Held', (), {'__del__': len})\n",
+        "type.__setattr__(object, '__del__', len)\n",
     ],
     ids=["computed", "namespace-dict", "dunder-setattr"],
 )

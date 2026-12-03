@@ -696,3 +696,36 @@ def test_nonlocal_import_binds_in_the_enclosing_function() -> None:
         "    return o.environ\n"
     )
     assert source.qualified_names(first(source, ast.Attribute)) == {"os.environ"}
+
+
+# What a node imports
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("import a.b, c as d", ["a.b", "c"]),
+        ("from a.b import c, d as e", ["a.b.c", "a.b.d"]),
+        ("from a import *", ["a"]),
+        ("from . import x", ["pkg.x"]),
+        ("from .x import y", ["pkg.x.y"]),
+        ("from ... import x", []),  # beyond the top-level package
+        ("__import__('a.b')", ["a.b"]),
+        ("__import__('.a')", []),
+        ("__import__('')", []),
+        ("__import__(1)", []),
+        # A level other than a literal 0 makes the name relative, or unknown.
+        ("__import__('a', None, None, (), 0)", ["a"]),
+        ("__import__('a', level=0)", ["a"]),
+        ("__import__('a', globals(), None, (), 1)", []),
+        ("__import__('a', level=1)", []),
+        ("__import__('a', level=n)", []),
+        ("__import__('a', None, None, (), False)", ["a"]),  # False is 0 to __import__
+        ("import importlib\nimportlib.__import__('a', level=2)", ["importlib"]),
+        ("import importlib\nimportlib.import_module('a', 'pkg')", ["importlib", "a"]),
+        ("len('a')", []),
+    ],
+)
+def test_what_a_node_imports_is_given_by_absolute_name(text: str, expected: list[str]) -> None:
+    source = parse(text)
+    assert [name for node in ast.walk(source.tree) for name in source.imported(node)] == expected
