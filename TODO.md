@@ -39,7 +39,7 @@ Dependabot ignore hook for git pins, a spec-only overlay).
 - Helm chart: kustomize base + Flux overlays cover our clusters; a chart doubles the maintenance (design 0003).
 -->
 
-- charter's `main` taking the environment as a parameter: pytest reads `os.environ` itself, so another mapping would lose the run's isolation ([0003](docs/design/0003-charter-scope.md)).
+- charter's `main` taking the environment or working directory as a parameter: pytest reads the process's own, so another value would lose the run's isolation or not move the run ([0003](docs/design/0003-charter-scope.md)).
 - A shared base class or helper package that every module imports: every consumer would take its releases
   (CRP) ([0001](docs/design/0001-module-charter.md)).
 - A shared `errors` package with a category enum: secrets would gain a dependency, and a new category would

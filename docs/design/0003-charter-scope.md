@@ -2,7 +2,7 @@
 
 <!-- Add a line for this record to the index in docs/design/README.md (CI checks). -->
 
-Status: Proposed
+Status: Approved
 Date: 2026-12-03
 Authors: Stephen Cox
 
@@ -65,9 +65,11 @@ isn't listed: it is in the suite charter publishes, which clauses 4 to 8 don't b
 
 ## Open questions
 
+Decided as recommended (2026-12-03).
+
 1. **Does `main` take the working directory as a parameter?** It reads `Path.cwd()` itself and passes
-   it down; nothing else reads it. *Recommendation: no:* pytest resolves relative paths against the process's working
-   directory, so a different value would not move the run, as with the environment.
+   it down; nothing else reads it. *Decided: no:* pytest resolves relative paths against the process's
+   working directory, so a different value would not move the run, as with the environment.
 
 ## Change log
 
@@ -75,3 +77,4 @@ Each amendment after approval, as one dated row. A change to the decision itself
 
 | Date | Change |
 |---|---|
+| 2026-12-03 | Approved, with its open question decided as recommended. |

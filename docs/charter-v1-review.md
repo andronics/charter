@@ -19,6 +19,11 @@ says nothing about these. Cite a line by its id; an id is `R<clause>.<n>`.
   `TypeAliasType`).
 - [ ] **R2.6** Gap: nor is a class nested in an exported class.
 - [ ] **R2.7** Gap: nor is a signature a decorator without `functools.wraps` hides; the wrapper's is.
+- [ ] **R2.8** Gap: an exported lambda is annotated nowhere.
+- [ ] **R2.9** Gap: a method a class body assigns from an import or a call is fully typed.
+- [ ] **R2.10** Gap: what a submodule listed in `__all__` holds is fully typed.
+- [ ] **R2.11** Gap: the attributes of an exported class are annotated.
+- [ ] **R2.12** Public submodules, and their names outside `__all__`, aren't offered by accident.
 
 ## 3. Versioning
 
@@ -44,6 +49,8 @@ charter itself falls short of R4.2: its command reads `os.environ` itself, becau
 - [ ] **R5.4** Gap: no other output or logging configuration outside a setup function (`disabled` or
   `level` assigned, a bound method under another name, `getattr`, `sys.stdout`,
   `logging.captureWarnings`, a `print` imported from another library).
+- [ ] **R5.5** Gap: no logger but the module's own is reached indirectly (`.parent`, `.root`,
+  `manager`, `getLogger` bound to another name, a name held in a variable).
 
 ## 6. Errors
 
@@ -78,6 +85,8 @@ charter itself falls short of R4.2: its command reads `os.environ` itself, becau
 - [ ] **R8.3** Gap: no cycle runs through a distribution that isn't installed where the suite runs.
 - [ ] **R8.4** Gap: no import by call of a relative or computed name reaches what clause 8 refuses,
   the module's own suite included (`importlib.import_module(".suite", __package__)`).
+- [ ] **R8.5** Gap: no run-time requirement on a suite's distribution goes unused: one that shares a
+  top level and lists no files, or that isn't installed where the suite runs, is not found.
 
 ## 9. Suites
 

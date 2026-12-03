@@ -21,6 +21,7 @@ NODE_IDS = [
         "01_record": ("the_scope_record_exists", "every_setup_entry_names_a_function"),
         "02_surface": (
             "all_lists_unique_names_that_resolve",
+            "the_surface_is_fully_typed",
             "the_surface_matches_the_snapshot",
         ),
         "03_versioning": ("the_version_is_semver_and_at_least_1_0_0_once_released",),

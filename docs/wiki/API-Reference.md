@@ -128,8 +128,9 @@ directory of the same name. A fixture that registers a pytest plugin while tests
 
 ## What `charter-v1` checks
 
-The suite is being built clause by clause: so far it passes a module that meets these, and says nothing of
-the other clauses of [the charter](https://github.com/andronics/charter/blob/main/docs/design/0001-module-charter.md).
+The suite checks clauses 1 to 8 of [the charter](https://github.com/andronics/charter/blob/main/docs/design/0001-module-charter.md),
+as below. Clause 9 is the runner's: a suite that is missing, empty or skips a test fails it. Nothing checks
+clause 10.
 What the suite leaves to a reviewer, the known gaps included, is the
 [review checklist](https://github.com/andronics/charter/blob/main/docs/charter-v1-review.md).
 
