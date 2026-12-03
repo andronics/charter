@@ -13,7 +13,8 @@ Progress on [0001](docs/design/0001-module-charter.md), in order:
 - [x] Kit: manifest check, suite discovery
 - [x] Kit: runner (fixtures, verdict, isolated pytest call, `python -m charter`)
 - [ ] Prove the kit on a scratch module rendered from the templates
-- [ ] Suite: a check for each clause, then an adversarial review
+- [ ] Suite: a check for each clause, then an adversarial review (of the runner too: its
+  second round of review fixes wasn't reviewed again)
 - [ ] Replace every `<!-- guidance -->` comment in docs/wiki/ (a Release PR is blocked until then)
 - [ ] Rehearsal release 0.1.0 (maintainer)
 - [ ] First modules (secrets, settings), then 1.0.0 (maintainer)
