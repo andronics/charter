@@ -14,6 +14,7 @@
 
 <!-- Project pages go here, e.g. - [How Matching Works](How-Matching-Works) -->
 - [API Reference](API-Reference)
+- [Amending the Charter](Amending-the-Charter)
 
 ### 🔒 Security
 
@@ -35,4 +36,8 @@
 
 ### 🔑 Key Features
 
-<!-- guidance: three to five one-line features, each starting with an emoji. -->
+- 📜 Ten obligations on a shared module's boundaries, claimed as `charter-v1`
+- ▶️ One command, `python -m charter`, with no way to skip or select a test
+- 🔒 A verdict the project's own pytest settings can't change
+- 📸 A committed snapshot of the public surface, so a change to it shows in review
+- 🪶 No run-time dependency for a conforming module

@@ -191,6 +191,22 @@ charter-v1 = "charter.suite"
 
 ## Stability
 
-The public API follows [semantic versioning](https://semver.org/): breaking changes only in a major release (a minor one before 1.0), and they're announced in the CHANGELOG.
+The interface is the two commands and their exit codes, the three exported names, the four fixtures,
+`tests/charter_fixtures.py`, the `[tool.charter]` manifest, `charter-surface.json` and the `charter.suites`
+entry-point group. The kit is versioned by [semantic versioning](https://semver.org/). What a claimant
+cares about is whether moving its pin can change its verdict, so from 1.0.0:
 
-<!-- guidance: anything experimental or deprecated, and its removal plan. -->
+| Release | What it may do |
+|---|---|
+| Patch | Fails no module that passed |
+| Minor | Adds a suite beside the old ones, such as a `charter-v2`, or a runner option. The command has no option beyond `--help` and `--version`, and adding one needs a design record first |
+| Major | Breaks the runner or the manifest, removes a suite, or tightens a `charter-v1` check |
+
+Closing a gap in a `charter-v1` check can fail a module that passed, so it is a major release even when it
+reads as a bug fix: its PR title needs the `!` (see [Release Process](Release-Process)).
+
+Before 1.0.0 none of this is promised: a breaking change bumps the minor version and a feature the patch.
+
+The kit's version isn't the charter's. `python -m charter --version` reports the kit's; `charter-v1` names
+the major version of the charter itself (see [Amending the Charter](Amending-the-Charter)). Breaking changes
+are announced in the CHANGELOG. Nothing is deprecated.

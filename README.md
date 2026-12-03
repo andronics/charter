@@ -5,16 +5,27 @@
 
 The rules every shared module meets, and the tests that prove a module conforms
 
-<!-- guidance: two or three sentences: what problem this solves and for whom. Then delete this comment. -->
+A shared module's boundaries (what it exports, how it is configured, how it reports errors, what it
+depends on) are cheap to decide and expensive to undo. charter states them once, as ten obligations, and
+`python -m charter` runs the tests that show whether a Python module meets them.
 
 ## Quick Start
 
-```sh
-uv add git+https://github.com/andronics/charter
+In a module's `pyproject.toml`, claim the charter and add the kit as a development dependency, pinned to a
+git tag or commit:
+
+```toml
+[tool.charter]
+contracts = ["charter-v1"]
+record = "docs/design/0001-scope.md"
+
+[dependency-groups]
+dev = ["charter @ git+https://github.com/andronics/charter@<tag or commit>"]
 ```
 
-```python
-import charter
+```sh
+uv run python -m charter.suite.surface   # write charter-surface.json, then commit it
+uv run python -m charter                 # run the claimed suites
 ```
 
 The full walk-through is in the wiki's [Quick Start](https://github.com/andronics/charter/wiki/Quick-Start).

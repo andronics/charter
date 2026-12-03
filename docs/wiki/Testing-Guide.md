@@ -71,4 +71,14 @@ No test builds, installs or downloads anything:
 - Use placeholders for anything that looks real: `example.org`, `192.0.2.0/24`, fake tokens.
 - Don't lower the coverage floor or skip a test to make CI pass.
 
-<!-- guidance: project-specific patterns: how to fake the upstream API, time, the filesystem. -->
+Patterns used here:
+
+- **Filesystem:** everything is written under `tmp_path`; the command is run from it with `monkeypatch.chdir`.
+- **Environment:** `monkeypatch.setenv`, for example of `PYTEST_ADDOPTS`, to prove a run ignores it.
+- **Time:** clause 7's import timeout is lowered with `monkeypatch.setattr` on `TIMEOUT`.
+- **Failures that are hard to provoke:** patch the call that would fail, such as `Path.read_bytes`, or set
+  `sys.executable` to a path that doesn't exist.
+- **Imports:** a test that writes modules sets `sys.dont_write_bytecode`, so one test's `.pyc` can't answer
+  for another's.
+- **Warnings** are errors (`filterwarnings`).
+- There are no integration tests yet.
