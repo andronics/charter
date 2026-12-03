@@ -714,6 +714,15 @@ def test_nonlocal_import_binds_in_the_enclosing_function() -> None:
         ("__import__('.a')", []),
         ("__import__('')", []),
         ("__import__(1)", []),
+        # A level other than a literal 0 makes the name relative, or unknown.
+        ("__import__('a', None, None, (), 0)", ["a"]),
+        ("__import__('a', level=0)", ["a"]),
+        ("__import__('a', globals(), None, (), 1)", []),
+        ("__import__('a', level=1)", []),
+        ("__import__('a', level=n)", []),
+        ("__import__('a', None, None, (), False)", ["a"]),  # False is 0 to __import__
+        ("import importlib\nimportlib.__import__('a', level=2)", ["importlib"]),
+        ("import importlib\nimportlib.import_module('a', 'pkg')", ["importlib", "a"]),
         ("len('a')", []),
     ],
 )

@@ -2,16 +2,16 @@
 
 import pytest
 
-from tests.unit.suite.builder import CONFIG, DEPENDENCY, FILES, PACKAGE
+from tests.unit.suite.builder import CONFIG, DEPENDENCY, FILES, PACKAGE, declaring, installed
 from tests.unit.suite.harness import passes, violates
 
 # A module nothing imports: it is read, never run.
 OTHER = f"src/{PACKAGE}/other.py"
 BODY = "    source = os.environ if environ is None else environ\n"
 LOGGER = "import logging\n\nlog = logging.getLogger(__name__)\n"
-METADATA = f"site/{PACKAGE}-1.0.0.dist-info/METADATA"
-# Declared, so that clause 8 has nothing to say about the imports.
-OTEL = {METADATA: FILES[METADATA] + "Requires-Dist: opentelemetry-api\n"}
+API = installed("opentelemetry-api", "opentelemetry/trace/__init__.py")
+# Declared and installed, so that clause 8 has nothing to say about the imports.
+OTEL = {**declaring("opentelemetry-api"), **API}
 
 
 def in_setup(body: str) -> dict[str, str | None]:
@@ -69,6 +69,18 @@ def test_a_use_of_print_is_found(source: str) -> None:
         (LOGGER + "log.handlers[:] = []\n", ".handlers"),
         (LOGGER + "del log.handlers[0]\n", ".handlers"),
         (LOGGER + "log.handlers.clear()\n", "handlers.clear"),
+        (LOGGER + "log.handlers.append(logging.NullHandler())\n", "handlers.append"),
+        (LOGGER + "log.handlers.extend([])\n", "handlers.extend"),
+        (LOGGER + "log.handlers.insert(0, logging.NullHandler())\n", "handlers.insert"),
+        (LOGGER + "log.handlers.remove(log.handlers[0])\n", "handlers.remove"),
+        (LOGGER + "log.handlers.pop()\n", "handlers.pop"),
+        (LOGGER + "log.handlers.reverse()\n", "handlers.reverse"),
+        (LOGGER + "log.handlers.sort(key=id)\n", "handlers.sort"),
+        ("from logging import basicConfig\n", "logging.basicConfig"),
+        ("from logging import basicConfig as basicConfig\n", "logging.basicConfig"),
+        ("from logging import disable, getLogger\n", "logging.disable"),
+        ("from logging.config import dictConfig, fileConfig\n", "logging.config.fileConfig"),
+        ("def f() -> None:\n    from logging import basicConfig\n", "logging.basicConfig"),
     ],
     ids=[
         "basicConfig",
@@ -90,6 +102,18 @@ def test_a_use_of_print_is_found(source: str) -> None:
         "handlers-slice",
         "handlers-del",
         "handlers-clear",
+        "handlers-append",
+        "handlers-extend",
+        "handlers-insert",
+        "handlers-remove",
+        "handlers-pop",
+        "handlers-reverse",
+        "handlers-sort",
+        "import-basicConfig",
+        "re-export-basicConfig",
+        "import-disable",
+        "import-fileConfig",
+        "import-in-function",
     ],
 )
 def test_logging_configuration_outside_setup_is_found(source: str, name: str) -> None:
@@ -112,6 +136,7 @@ def test_a_helper_a_setup_function_calls_is_not_exempt() -> None:
         "    print('configured')\n",
         "    import logging\n\n    logging.basicConfig()\n",
         "    import logging.config\n\n    logging.config.dictConfig({})\n",
+        "    from logging import basicConfig\n\n    basicConfig()\n",
         (
             "    import logging\n\n    log = logging.getLogger('demo')\n"
             "    log.handlers.clear()\n    log.addHandler(logging.NullHandler())\n"
@@ -119,7 +144,7 @@ def test_a_helper_a_setup_function_calls_is_not_exempt() -> None:
         ),
         "    def quiet() -> None:\n        print()\n\n",
     ],
-    ids=["print", "basicConfig", "dictConfig", "logger", "closure"],
+    ids=["print", "basicConfig", "dictConfig", "from-import", "logger", "closure"],
 )
 def test_the_body_of_a_setup_function_is_exempt(body: str) -> None:
     passes(in_setup(body))
@@ -209,20 +234,115 @@ def test_the_opentelemetry_api_passes(source: str) -> None:
     passes({**OTEL, OTHER: source})
 
 
+@pytest.mark.parametrize(
+    ("requirement", "name"),
+    [
+        ("opentelemetry-sdk>=1", "opentelemetry-sdk"),
+        ("OpenTelemetry_SDK", "OpenTelemetry_SDK"),
+        ("opentelemetry-exporter-otlp; extra == 'otlp'", "opentelemetry-exporter-otlp"),
+        ("opentelemetry-sdk-extension-aws", "opentelemetry-sdk-extension-aws"),
+    ],
+    ids=["sdk", "normalised", "exporter-in-extra", "sdk-extension"],
+)
+def test_a_declared_opentelemetry_sdk_or_exporter_is_found(requirement: str, name: str) -> None:
+    # Nothing imports it: declaring it is enough for every release to bring it.
+    sdk = installed(name, "opentelemetry/sdk/__init__.py")
+    violates(5, {**declaring(requirement), **sdk}, f"declares `{name}`")
+
+
+def test_a_declared_opentelemetry_api_or_similar_name_passes() -> None:
+    similar = installed("opentelemetry-sdkx", "opentelemetry/sdkx/__init__.py")
+    passes({**declaring("opentelemetry-api", "opentelemetry-sdkx"), **API, **similar})
+
+
 def test_known_false_positive_set_level_on_an_object_that_is_no_logger_is_found() -> None:
     source = "def louder(mixer: object) -> None:\n    mixer.setLevel(11)  # type: ignore\n"
     violates(5, {OTHER: source}, "setLevel")
 
 
-def test_known_false_positive_an_own_handlers_attribute_is_found() -> None:
-    source = "class Bus:\n    def __init__(self) -> None:\n        self.handlers: list[int] = []\n"
-    violates(5, {OTHER: source}, ".handlers")
+OWN = "class Bus:\n    def __init__(self) -> None:\n        self.handlers: list[int] = []\n"
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "",
+        "        self.propagate = True\n",
+        "        self.handlers.append(1)\n        self.handlers.clear()\n",
+        "        self.handlers[0] = 2\n        del self.handlers[0]\n        del self.propagate\n",
+        "        def later() -> None:\n            self.handlers = []\n",
+    ],
+    ids=["assigned", "propagate", "mutated", "by-index-and-deleted", "closure"],
+)
+def test_an_own_handlers_or_propagate_attribute_of_self_passes(lines: str) -> None:
+    passes({OTHER: OWN + lines})
+
+
+@pytest.mark.parametrize(
+    ("source", "name"),
+    [
+        (
+            "import logging\n\n\nclass Quiet(logging.Logger):\n"
+            "    def __init__(self, name: str) -> None:\n        super().__init__(name)\n"
+            "        self.propagate = False\n",
+            ".propagate",
+        ),
+        (
+            "from logging import Logger as Base\n\n\nclass Quiet(Base):\n"
+            "    def mute(self) -> None:\n        self.handlers.clear()\n",
+            "handlers.clear",
+        ),
+        (
+            "import logging\n\n\nclass Root(logging.RootLogger):\n"
+            "    def mute(self) -> None:\n        self.handlers = []\n",
+            ".handlers",
+        ),
+        # Only `self` itself is the class's own: another receiver is anyone's logger.
+        (OWN + "        self.log.handlers = []\n", ".handlers"),
+        (
+            OWN + "    def wire(self, log: object) -> None:\n        log.propagate = False\n",
+            ".propagate",
+        ),
+        ("class C:\n    def f(this) -> None:\n        this.handlers = []\n", ".handlers"),
+        (OWN + "        self.setLevel(10)\n", "setLevel"),
+    ],
+    ids=[
+        "logger-subclass",
+        "aliased-base",
+        "root-logger",
+        "attribute-of-self",
+        "other",
+        "this",
+        "method",
+    ],
+)
+def test_self_in_a_logger_subclass_and_any_other_receiver_are_found(source: str, name: str) -> None:
+    violates(5, {OTHER: source}, name)
 
 
 @pytest.mark.parametrize(
     "source",
     [
-        LOGGER + "log.handlers.append(logging.NullHandler())\n",
+        # A Logger subclass through a class of its own, or a base given any other way.
+        "import logging\n\n\nclass Base(logging.Logger):\n    pass\n\n\nclass Quiet(Base):\n"
+        "    def mute(self) -> None:\n        self.propagate = False\n",
+        "import logging\n\nBase = logging.Logger\n\n\nclass Quiet(Base):\n"
+        "    def mute(self) -> None:\n        self.propagate = False\n",
+        # `self` that is a logger: rebound, or a parameter outside any class.
+        "import logging\n\n\nclass C:\n    def f(self) -> None:\n"
+        "        self = logging.getLogger()  # type: ignore[assignment]\n"
+        "        self.handlers = []\n",
+        "def mute(self: object) -> None:\n    self.propagate = False  # type: ignore\n",
+    ],
+    ids=["indirect-subclass", "base-by-name", "self-rebound", "self-outside-a-class"],
+)
+def test_known_gap_self_that_is_a_logger_passes(source: str) -> None:
+    passes({OTHER: source})
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
         LOGGER + "log.disabled = True\nlogging.root.level = 10\n",
         LOGGER + "attach = log.addHandler\nattach(logging.NullHandler())\n",
         LOGGER + "getattr(log, 'setLevel')(10)\n",
@@ -231,7 +351,6 @@ def test_known_false_positive_an_own_handlers_attribute_is_found() -> None:
         f"from {DEPENDENCY} import print\n\nprint('hello')\n",
     ],
     ids=[
-        "handlers-append",
         "attributes",
         "bound-method",
         "getattr",

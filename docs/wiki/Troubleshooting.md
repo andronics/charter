@@ -231,18 +231,43 @@ Log through `logging.getLogger(__name__)`. Output that is the module's job belon
 ### "...: clause 5: `...` outside a setup function; ..." or "...: clause 5: sets `...` outside ..."
 
 Leave handlers, levels, formats and propagation to the application, or move the code into a listed setup
-function that exists to configure them. The suite can't tell a logger from another object, so a `setLevel`
-method or a `handlers` or `propagate` attribute of your own is found too: rename it.
+function that exists to configure them. Importing `basicConfig`, `disable`, `dictConfig` or `fileConfig` by
+name is found too: import it in the setup function's body. The suite can't tell a logger from another
+object, so a `setLevel` method, or a `handlers` or `propagate` attribute of something other than `self`, is
+found too: rename it. `self.handlers` and `self.propagate` are found only in a class with `logging.Logger`
+as a base.
+
+### "...: clause 5: declares `opentelemetry-...`: ..."
+
+`Requires-Dist` names the OpenTelemetry SDK, an SDK extension or an exporter, in an extra too. Depend on
+`opentelemetry-api` and leave the SDK and exporter to the application.
 
 ### "...: clause 5: imports `opentelemetry.sdk`: ..." (or `opentelemetry.exporter`)
 
 Use the OpenTelemetry API only; the application picks the SDK and exporter. Setup functions are not exempt.
 
-### "...: clause 8: imports `...`: not the standard library or a declared dependency"
+### "...: clause 8: imports `...`, from `...`: not the standard library or a declared dependency"
 
-Add the distribution to `[project] dependencies` and name it, with its reason, in the scope record; then
+The distributions named provide that import, and none is declared: often one another dependency brings.
+Add the one you use to `[project] dependencies` and name it, with its reason, in the scope record; then
 `uv sync`. A development dependency group doesn't count. For an import only annotations need, put it under
 `if TYPE_CHECKING:`.
+
+### "...: clause 8: imports `...`: no installed distribution provides it"
+
+Nothing installed provides the name. Declare and install the dependency. If the message goes on to name
+declared dependencies that can't be read, one of them may provide it: one an extra or a marker left out
+answers only to its own name, so install it (`uv sync --all-extras`) and its import names are read.
+
+### "...: clause 8: declares `...`, which isn't installed: ..."
+
+A requirement without a marker isn't installed, so its import names and its own dependencies can't be read.
+Run `uv sync`.
+
+### "...: clause 8: `...` depends back on `...`: A -> B -> ..."
+
+A declared dependency requires the module, directly or through the chain shown, so the two are one release.
+Move what both need below them both. A requirement only an extra brings (`; extra == "..."`) isn't followed.
 
 ### "...: clause 8: imports `...`: nothing depends at run time on a kit" (or "a suite")
 

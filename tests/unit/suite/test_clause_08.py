@@ -7,33 +7,21 @@ import pytest
 
 from charter.suite import test_clause_08_dependencies as clause_08
 from charter.suite._source import SourceFile
-from tests.unit.suite.builder import CONFIG, DEPENDENCY, FILES, PACKAGE, SUITE
+from tests.unit.suite.builder import (
+    CONFIG,
+    DEPENDENCY,
+    FILES,
+    PACKAGE,
+    SUITE,
+    declaring,
+    installed,
+)
 from tests.unit.suite.harness import passes, violates
 
 # A module nothing imports: it is read, never run.
 OTHER = f"src/{PACKAGE}/other.py"
 BODY = "    source = os.environ if environ is None else environ\n"
-METADATA = f"site/{PACKAGE}-1.0.0.dist-info/METADATA"
 TYPE_ONLY = "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n"
-
-
-def declaring(*requirements: str) -> dict[str, str | None]:
-    return {METADATA: FILES[METADATA] + "".join(f"Requires-Dist: {r}\n" for r in requirements)}
-
-
-def installed(name: str, *record: str, entry_points: str | None = None) -> dict[str, str | None]:
-    """A distribution's dist-info, with these files in its RECORD and on disk."""
-    info = f"site/{name.replace('-', '_')}-1.0.0.dist-info"
-    # importlib.metadata drops a recorded file that doesn't exist.
-    files: dict[str, str | None] = {
-        f"site/{path}": FILES.get(f"site/{path}", "") for path in record
-    }
-    return {
-        **files,
-        f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0.0\n",
-        f"{info}/RECORD": "".join(f"{path},,\n" for path in record) if record else None,
-        f"{info}/entry_points.txt": entry_points,
-    }
 
 
 @pytest.mark.parametrize(
@@ -53,6 +41,7 @@ def installed(name: str, *record: str, entry_points: str | None = None) -> dict[
         "import importlib as loader\n\nloader.import_module(name='requests.adapters')\n",
         "from importlib import import_module\n\nimport_module('requests')\n",
         "__import__('requests')\n",
+        "__import__('requests', level=0)\n",
     ],
     ids=[
         "import",
@@ -69,6 +58,7 @@ def installed(name: str, *record: str, entry_points: str | None = None) -> dict[
         "import-module-keyword",
         "import-module-from",
         "dunder-import",
+        "dunder-import-level-0",
     ],
 )
 def test_an_undeclared_import_is_found(source: str) -> None:
@@ -94,6 +84,8 @@ def test_a_setup_function_is_not_exempt() -> None:
         "import importlib\n\nimportlib.import_module('.config', __package__)\n",
         "def load(name: str) -> None:\n    __import__(name)\n",
         "def load(loader: object) -> None:\n    loader.import_module('requests')  # type: ignore\n",
+        "__import__('requests', globals(), None, (), 1)\n",
+        "__import__('requests', level=2)\n",
     ],
     ids=[
         "stdlib",
@@ -107,6 +99,8 @@ def test_a_setup_function_is_not_exempt() -> None:
         "relative-call",
         "computed",
         "other-import-module",
+        "dunder-import-relative",
+        "dunder-import-relative-keyword",
     ],
 )
 def test_an_allowed_import_passes(source: str) -> None:
@@ -138,24 +132,217 @@ def test_a_requirement_of_the_modules_own_extra_is_not_a_dependency_to_map() -> 
     violates(8, {**patch, OTHER: "import requests\n"}, "`requests`")
 
 
+# An editable install's .pth, as uv and hatchling write it: a directory, relative to site/.
+EDITABLE = {
+    "site/_sibling.pth": "# the sibling's source\n../sibling/src\n",
+    "sibling/src/sibling_pkg/__init__.py": "",
+    "sibling/src/sibling_mod.py": "",
+}
+# As setuptools writes it: an import of a finder that maps each top level to its directory.
+FINDER = "__editable___sibling_1_0_0_finder"
+SETUPTOOLS = {
+    "site/__editable__.sibling-1.0.0.pth": f"import {FINDER}; {FINDER}.install()\n",
+    f"site/{FINDER}.py": (
+        "MAPPING: dict[str, str] = {'sibling_pkg': '/x/sibling_pkg', 'sibling_mod': '/x/m.py'}\n"
+        "NAMESPACES: dict[str, list[str]] = {}\n"
+    ),
+}
+
+
 @pytest.mark.parametrize(
-    "record",
+    ("patch", "source"),
     [
-        ("yaml/__init__.py",),
-        ("pyyaml/__init__.py", "_pyyaml/__init__.py"),
-        ("pyyaml/__init__.py", "__editable__.pyyaml.pth"),
-        (),
-        None,
+        (
+            {**declaring("PyYAML>=6"), **installed("PyYAML", "yaml/__init__.py", "_yaml/a.py")},
+            "import yaml\nimport _yaml\n",
+        ),
+        (
+            {**declaring("sibling"), **installed("sibling", "_sibling.pth"), **EDITABLE},
+            "import sibling_pkg\nimport sibling_mod\n",
+        ),
+        (
+            {
+                **declaring("sibling"),
+                **installed("sibling", "__editable__.sibling-1.0.0.pth", f"{FINDER}.py"),
+                **SETUPTOOLS,
+            },
+            "import sibling_pkg\nimport sibling_mod\n",
+        ),
+        (
+            {
+                **declaring("opentelemetry-api"),
+                **installed("opentelemetry-api", "opentelemetry/trace/__init__.py"),
+                # Installed beside it, undeclared, in the same namespace package.
+                **installed("opentelemetry-semantic", "opentelemetry/semconv/__init__.py"),
+            },
+            "from opentelemetry import trace\nimport opentelemetry.semconv\n",
+        ),
+        (
+            # A .pth inside a package is data, not an editable install: the files still map.
+            {
+                **declaring("pyyaml"),
+                **installed("pyyaml", "yaml/__init__.py", "yaml/data/x.pth"),
+                "site/yaml/data/x.pth": "../../../sibling/src\n",
+                **EDITABLE,
+            },
+            "import yaml\n",
+        ),
+        (
+            # Not installed, as its marker or extra leaves it out: its own name is all that's known.
+            declaring("my.lib; sys_platform == 'win32'", "other[x]; extra == 'all'"),
+            "import my_lib\nimport other\n",
+        ),
     ],
-    ids=["other-name", "two-names", "editable", "no-record", "not-installed"],
+    ids=["other-name", "editable", "editable-setuptools", "namespace", "nested-pth", "unmapped"],
 )
-def test_not_yet_handled_an_unmappable_dependency_hides_undeclared_imports(
-    record: tuple[str, ...] | None,
+def test_a_declared_dependency_is_mapped_to_its_import_names(
+    patch: dict[str, str | None], source: str
 ) -> None:
-    patch = declaring("pyyaml")
-    if record is not None:
-        patch.update(installed("pyyaml", *record))
-    passes({**patch, OTHER: "import yaml\nimport requests\n"})
+    passes({**patch, OTHER: source})
+    violates(8, {**patch, OTHER: source + "import requests\n"}, "`requests`")
+
+
+@pytest.mark.parametrize(
+    ("requirements", "patch", "source", "fragment"),
+    [
+        (
+            # demo-dep needs it, so it's installed; the module imports it without declaring it.
+            (),
+            {
+                **installed("demo-dep", f"{DEPENDENCY}/__init__.py", requires=("helper",)),
+                **installed("helper", "helper/__init__.py"),
+            },
+            "import helper\n",
+            "`helper`, from `helper`",
+        ),
+        ((), {}, "import nowhere_to_be_found\n", "`nowhere_to_be_found`: no installed"),
+        ((), {}, "import pytest\n", "`pytest`, from `pytest`"),
+        (
+            # Only one provider of a namespace package is declared.
+            ("opentelemetry-api",),
+            {
+                **installed("opentelemetry-api", "opentelemetry/trace/__init__.py"),
+                **installed("opentelemetry-sdk", "opentelemetry/sdk/__init__.py"),
+                **installed("pyyaml", "yaml/__init__.py"),
+            },
+            "import yaml\n",
+            "`yaml`, from `pyyaml`",
+        ),
+        (
+            # A declared dependency that isn't installed answers to its own name only.
+            ("pyyaml; extra == 'yaml'",),
+            {},
+            "import yaml\n",
+            "`yaml`: no installed distribution provides it; `pyyaml`, `unmapped`: declared",
+        ),
+        (
+            # An editable install's directory isn't its own: another top level there is undeclared.
+            (),
+            {**installed("sibling", "_sibling.pth"), **EDITABLE},
+            "import sibling_pkg\n",
+            "`sibling_pkg`: no installed",
+        ),
+        (
+            ("pyyaml",),
+            {
+                **installed("pyyaml", "yaml/__init__.py", "yaml/data/x.pth"),
+                "site/yaml/data/x.pth": "../../../sibling/src\n",
+                **EDITABLE,
+            },
+            "import sibling_pkg\n",
+            "`sibling_pkg`: no installed",
+        ),
+    ],
+    ids=[
+        "transitive",
+        "not-installed",
+        "pytest",
+        "beside-a-namespace",
+        "not-installed-dependency",
+        "undeclared-editable",
+        "nested-pth",
+    ],
+)
+def test_an_undeclared_import_is_found_whatever_else_is_declared(
+    requirements: tuple[str, ...], patch: dict[str, str | None], source: str, fragment: str
+) -> None:
+    # Beside a declared dependency that can't be mapped, which once hid every finding.
+    declared = declaring("unmapped; extra == 'never'", *requirements)
+    violates(8, {**declared, **patch, OTHER: source}, fragment)
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"site/_sibling.pth": "../nowhere\n"},
+        {"site/_sibling.pth": "import missing_finder; missing_finder.install()\n"},
+        {"site/_sibling.pth": "import broken; broken.install()\n", "site/broken.py": "MAPPING = {"},
+        {"site/_sibling.pth": "import\n"},
+    ],
+    ids=["no-directory", "no-finder", "finder-not-python", "bare-import"],
+)
+def test_an_editable_install_that_cant_be_read_maps_its_own_name_only(
+    files: dict[str, str | None],
+) -> None:
+    """Read as far as it goes: nothing it should have named passes, and nothing breaks."""
+    patch = {**declaring("sibling"), **installed("sibling", "_sibling.pth"), **files}
+    passes({**patch, OTHER: "import sibling\n"})
+    violates(8, {**patch, OTHER: "import sibling_pkg\n"}, "`sibling`: declared")
+
+
+def test_a_requirement_whose_name_cant_be_read_is_ignored() -> None:
+    passes(declaring("@not-a-name"))
+
+
+def test_a_declared_dependency_that_isnt_installed_is_found() -> None:
+    violates(8, declaring("pyyaml>=6"), "`pyyaml`, which isn't installed")
+
+
+@pytest.mark.parametrize(
+    ("patch", "fragment"),
+    [
+        (
+            installed("demo-dep", f"{DEPENDENCY}/__init__.py", requires=("Demo_Module>=1",)),
+            "`demo-dep` depends back on `demo-module`: demo-dep -> Demo_Module",
+        ),
+        (
+            {
+                **installed("demo-dep", f"{DEPENDENCY}/__init__.py", requires=("middle",)),
+                **installed("middle", "middle/__init__.py", requires=("demo-module",)),
+            },
+            "demo-dep -> middle -> demo-module",
+        ),
+        (
+            {
+                **declaring("other; extra == 'all'"),
+                **installed("other", "other/__init__.py", requires=("demo-module",)),
+            },
+            "`other` depends back",
+        ),
+    ],
+    ids=["direct", "through-another", "from-an-extra"],
+)
+def test_a_dependency_that_depends_back_on_the_module_is_found(
+    patch: dict[str, str | None], fragment: str
+) -> None:
+    violates(8, patch, fragment)
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        installed("demo-dep", f"{DEPENDENCY}/__init__.py", requires=("demo-module; extra == 'x'",)),
+        {
+            **installed("demo-dep", f"{DEPENDENCY}/__init__.py", requires=("loop",)),
+            **installed("loop", "loop/__init__.py", requires=("demo-dep",)),
+        },
+        # Not installed, so not followed: a cycle through it isn't seen.
+        installed("demo-dep", f"{DEPENDENCY}/__init__.py", requires=("absent",)),
+    ],
+    ids=["extra-gated", "loop-among-dependencies", "known-gap-not-installed"],
+)
+def test_what_isnt_a_cycle_back_to_the_module_passes(patch: dict[str, str | None]) -> None:
+    passes(patch)
 
 
 @pytest.mark.parametrize(
@@ -217,7 +404,7 @@ def test_the_kit_may_import_itself_but_not_its_suite() -> None:
     tree = ast.parse("import charter\nfrom charter import _errors\nimport charter.suite\n")
     source = SourceFile(path=Path("charter/_cli.py"), module="charter._cli", tree=tree)
     findings = clause_08.check_imports(
-        [source], "charter", ("charter.suite",), ("charter.suite",), clause_08.Declared()
+        [source], "charter", ("charter.suite",), ("charter.suite",), clause_08.Dependencies()
     )
     assert [(f.line, f.clause) for f in findings] == [(3, 8)]
 

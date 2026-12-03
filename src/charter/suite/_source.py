@@ -24,9 +24,10 @@ _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 _SCOPES = (*_FUNCTIONS, ast.ClassDef)
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 _TYPE_CHECKING = frozenset({"typing.TYPE_CHECKING", "typing_extensions.TYPE_CHECKING"})
-_IMPORT_CALLS = frozenset(
-    {"__import__", "builtins.__import__", "importlib.__import__", "importlib.import_module"}
-)
+_DUNDER_IMPORTS = frozenset({"__import__", "builtins.__import__", "importlib.__import__"})
+_IMPORT_CALLS = _DUNDER_IMPORTS | {"importlib.import_module"}
+# `__import__(name, globals, locals, fromlist, level)`
+_LEVEL = 4
 # A key no identifier can be: the bases of a scope's `from x import *`.
 _STAR = "*"
 # Enough for any real stack of decorators; a bound stops a pathological __wrapped__ chain.
@@ -211,7 +212,8 @@ class SourceFile:
         """The absolute names `node` imports: `from a import b` gives `a.b`, `b` a module or not.
 
         A relative statement is resolved against this module. An `import_module` or `__import__`
-        call counts only with a literal, absolute name.
+        call counts only with a literal, absolute name, and `__import__` only with no level or a
+        literal 0: any other level makes the name relative, or unknown.
         """
         if isinstance(node, ast.Import):
             return [alias.name for alias in node.names]
@@ -221,7 +223,28 @@ class SourceFile:
                 return []
             return [base if a.name == "*" else f"{base}.{a.name}" for a in node.names]
         names = self.string_arguments(node, _IMPORT_CALLS, 0, "name")
+        if names and not self._absolute_level(node):
+            return []
         return [name for name in names if name and not name.startswith(".")]
+
+    def _absolute_level(self, node: ast.AST) -> bool:
+        """Whether a call, if an `__import__`, has no level or a literal 0 (False too)."""
+        if not isinstance(node, ast.Call) or not self.qualified_names(node.func) & _DUNDER_IMPORTS:
+            return True
+        levels = node.args[_LEVEL : _LEVEL + 1] + [
+            k.value for k in node.keywords if k.arg == "level"
+        ]
+        return all(
+            isinstance(level, ast.Constant) and isinstance(level.value, int) and level.value == 0
+            for level in levels
+        )
+
+    def enclosing_class(self, node: ast.AST) -> ast.ClassDef | None:
+        """The innermost class `node` is inside, through any functions between."""
+        parent = self._parents.get(node)
+        while parent is not None and not isinstance(parent, ast.ClassDef):
+            parent = self._parents.get(parent)
+        return parent
 
     def in_type_checking(self, node: ast.AST) -> bool:
         """Whether `node` is in the body of an `if TYPE_CHECKING:` (typing's, not a local flag)."""

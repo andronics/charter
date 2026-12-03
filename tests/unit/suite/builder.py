@@ -139,6 +139,31 @@ Version: 1.0.0
 # Files to write over the conforming ones, by path from the root; None leaves one out.
 Patch = Mapping[str, str | None]
 
+METADATA = f"site/{PACKAGE}-1.0.0.dist-info/METADATA"
+
+
+def declaring(*requirements: str) -> dict[str, str | None]:
+    """The claimant's metadata with these requirements added to its own."""
+    return {METADATA: FILES[METADATA] + "".join(f"Requires-Dist: {r}\n" for r in requirements)}
+
+
+def installed(
+    name: str, *record: str, requires: tuple[str, ...] = (), entry_points: str | None = None
+) -> dict[str, str | None]:
+    """A distribution's dist-info, with these files in its RECORD and on disk."""
+    info = f"site/{name.replace('-', '_')}-1.0.0.dist-info"
+    # importlib.metadata drops a recorded file that doesn't exist.
+    files: dict[str, str | None] = {
+        f"site/{path}": FILES.get(f"site/{path}", "") for path in record
+    }
+    metadata = f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0.0\n"
+    return {
+        **files,
+        f"{info}/METADATA": metadata + "".join(f"Requires-Dist: {r}\n" for r in requires),
+        f"{info}/RECORD": "".join(f"{path},,\n" for path in record) if record else None,
+        f"{info}/entry_points.txt": entry_points,
+    }
+
 
 @contextmanager
 def built(root: Path, patch: Patch | None = None) -> Iterator[Path]:

@@ -36,7 +36,11 @@ def _clause_04(root: Path, manifest: Manifest, project: Project) -> list[Finding
 def _clause_05(root: Path, manifest: Manifest, project: Project) -> list[Finding]:
     sources = project_sources(project)
     setup = setup_functions(manifest.setup, sources)
-    return [*clause_05.check_output(sources, setup), *clause_05.check_telemetry(sources)]
+    return [
+        *clause_05.check_output(sources, setup),
+        *clause_05.check_telemetry(sources),
+        *clause_05.check_declared(root, project),
+    ]
 
 
 def _clause_07(root: Path, manifest: Manifest, project: Project) -> list[Finding]:
@@ -44,7 +48,7 @@ def _clause_07(root: Path, manifest: Manifest, project: Project) -> list[Finding
 
 
 def _clause_08(root: Path, manifest: Manifest, project: Project) -> list[Finding]:
-    return clause_08.check_project(project, project_sources(project))
+    return clause_08.check_project(root, project, project_sources(project))
 
 
 CHECKS: dict[int, Check] = {
