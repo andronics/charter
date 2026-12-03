@@ -2,7 +2,7 @@
 
 <!-- Add a line for this record to the index in docs/design/README.md (CI checks). -->
 
-Status: Proposed
+Status: Approved
 Date: 2026-12-03
 Authors: Stephen Cox
 
@@ -447,6 +447,8 @@ metadata, not from `pyproject.toml`.
 
 ## Open questions
 
+All four are decided as recommended (2026-12-03).
+
 1. **Exit code 5 for a duplicate suite, and 130 for an interrupt, where the plan said 0 to 4?**
    *Recommendation: yes.* Both follow the draft CLI spec, and a duplicate is a different
    fix from a missing suite.
@@ -463,7 +465,6 @@ metadata, not from `pyproject.toml`.
 
 ## Change log
 
-None yet: this record is Proposed.
-
 | Date | Change |
 |---|---|
+| 2026-12-03 | Approved, with its open questions decided as recommended. |
