@@ -29,7 +29,7 @@ and it differ, the record holds. A kit fix that leaves every obligation as it wa
 
 | The change | Charter version | What modules do |
 |---|---|---|
-| Removes an obligation, tightens one, or adds one | New major, claimed as a new identifier (`charter-v2`) | A member of the old one may not pass it, or a consumer of one loses a guarantee |
+| Removes an obligation, tightens one, or adds one | New major, claimed as a new identifier (`charter-v2`) | Claim the new identifier when ready: a member of the old one may not pass it, or its consumers may lose a guarantee |
 | Any other change to an obligation | Minor, same identifier | No module has to claim again |
 
 For the kit, a new suite added beside the old one is a minor release; removing the old suite is a major one.
