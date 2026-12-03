@@ -13,14 +13,12 @@
         "type": "string",
         "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*-v[1-9][0-9]*$"
       },
-      "contains": {
-        "pattern": "^charter-v[1-9][0-9]*$"
-      },
+      "minItems": 1,
       "uniqueItems": true
     },
     "record": {
       "title": "Scope record",
-      "description": "The path of the module's scope record, relative to the root of its repository. The record gives the module's single reason to change, what it owns, what it does not, its setup functions and each third-party dependency with its reason (clause 1).",
+      "description": "The path of the module's scope record, relative to the root of its repository and must not leave the repository. The record gives the module's single reason to change, what it owns, what it does not, its setup functions and each third-party dependency with its reason (clause 1).",
       "type": "string",
       "pattern": "^[^/]"
     },
@@ -36,6 +34,11 @@
       "default": []
     }
   },
-  "required": ["contracts", "record"],
+  "required": ["contracts"],
+  "if": {
+    "required": ["contracts"],
+    "properties": {"contracts": {"contains": {"pattern": "^charter-v[1-9][0-9]*$"}}}
+  },
+  "then": {"required": ["record"]},
   "additionalProperties": false
 }
