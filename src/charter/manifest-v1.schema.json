@@ -37,7 +37,12 @@
   "required": ["contracts"],
   "if": {
     "required": ["contracts"],
-    "properties": {"contracts": {"contains": {"pattern": "^charter-v[1-9][0-9]*$"}}}
+    "properties": {
+      "contracts": {
+        "type": "array",
+        "contains": {"type": "string", "pattern": "^charter-v[1-9][0-9]*$"}
+      }
+    }
   },
   "then": {"required": ["record"]},
   "additionalProperties": false

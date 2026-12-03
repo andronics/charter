@@ -38,6 +38,8 @@ CORPUS: list[tuple[str, object, bool]] = [
     ("a claim that is a string, no record", {"contracts": "config-v1"}, False),
     ("a claim twice", {"contracts": ["config-v1", "config-v1"]}, False),
     ("a claim that is a number", {"contracts": [1], "record": "r"}, False),
+    ("a claim that is a number, no record", {"contracts": [1]}, False),
+    ("a claim that is a table, no record", {"contracts": {}}, False),
     ("no version", {"contracts": ["config"]}, False),
     ("version zero", {"contracts": ["config-v0"]}, False),
     ("capitals", {"contracts": ["Config-v1"]}, False),
@@ -96,6 +98,14 @@ def test_the_one_known_disagreement() -> None:
     assert (ours(manifest, SCHEMA), oracle(manifest, SCHEMA)) == (False, True)
 
 
+@pytest.mark.parametrize("contracts", ["config-v1", {}, 1, [1], [["charter-v1"]]])
+def test_a_malformed_claim_is_not_also_asked_for_a_record(contracts: object) -> None:
+    manifest = {"contracts": contracts}
+    assert not any("record" in v.message for v in violations(manifest, SCHEMA))
+    errors = jsonschema.Draft202012Validator(SCHEMA).iter_errors(manifest)
+    assert not any("record" in error.message for error in errors)
+
+
 def keywords(node: dict[str, Any], path: tuple[str, ...] = ()) -> Iterator[tuple[str, ...]]:
     """The path of every keyword that can change a verdict."""
     for key, value in node.items():
@@ -117,13 +127,24 @@ def without(path: tuple[str, ...]) -> dict[str, Any]:
     return dict(weakened)
 
 
-# Redundant beside the root's own `required`: it changes which errors are listed, never the verdict.
-REDUNDANT = ("if", "required")
+# The verdict never depends on these, each being covered by another keyword: they only keep `then`
+# from adding a "'record' is required" to a manifest that is already wrong in another way.
+ERRORS_ONLY = {
+    ("if", "required"),
+    ("if", "properties", "contracts", "type"),
+    ("if", "properties", "contracts", "contains", "type"),
+}
 
 
 @pytest.mark.parametrize("path", list(keywords(SCHEMA)), ids="/".join)
-def test_removing_a_keyword_changes_some_verdict(path: tuple[str, ...]) -> None:
+def test_removing_a_keyword_changes_some_result(path: tuple[str, ...]) -> None:
     # A keyword nothing in the corpus depends on could be dropped, or misread, unseen.
     schema = without(path)
-    changed = [name for name, instance, valid in CORPUS if ours(instance, schema) != valid]
-    assert bool(changed) is (path != REDUNDANT)
+    verdicts = [name for name, instance, valid in CORPUS if ours(instance, schema) != valid]
+    errors = [
+        name
+        for name, instance, _ in CORPUS
+        if violations(instance, schema) != violations(instance, SCHEMA)
+    ]
+    assert errors
+    assert bool(verdicts) is (path not in ERRORS_ONLY)
