@@ -1,6 +1,7 @@
 """main(): the command line, the isolated pytest call and the exit code (design record 0002)."""
 
 import argparse
+import contextlib
 import importlib.util
 import inspect
 import os
@@ -159,7 +160,7 @@ def _run_suites(root: Path, manifest: Manifest) -> int:
         raise run.error
     if reasons:
         return 1
-    sys.stderr.write(f"charter: {', '.join(suites)}: every test passed\n")
+    _say(f"charter: {', '.join(suites)}: every test passed")
     return 0
 
 
@@ -299,6 +300,28 @@ def _provided_by_pytest(config: pytest.Config, skip: tuple[object, ...]) -> set[
 
 
 def _report(what_and_why: str, hint: str | None) -> None:
-    sys.stderr.write(f"error: {what_and_why}\n")
+    _say(f"error: {what_and_why}")
     if hint:
-        sys.stderr.write(f"hint: {hint}\n")
+        _say(f"hint: {hint}")
+
+
+def _say(line: str) -> None:
+    """One of the kit's lines, on stderr, after whatever stdout already holds."""
+    # Piped, as in a CI log, stdout is block-buffered: pytest's summary would come out last.
+    try:
+        sys.stdout.flush()
+    except OSError:
+        _discard_stdout()
+    except (AttributeError, ValueError):
+        pass  # no stdout, or a closed one: nothing is left to flush
+    sys.stderr.write(f"{line}\n")
+
+
+def _discard_stdout() -> None:
+    """Point a stdout that can't be flushed at the null device."""
+    # What it still holds is flushed again as Python exits, and failing then would replace the
+    # exit code with 120.
+    with contextlib.suppress(OSError, ValueError):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)

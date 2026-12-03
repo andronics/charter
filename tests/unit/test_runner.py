@@ -1,6 +1,7 @@
 """The run end to end: a claimant in tmp_path, a definer's suite in a hand-written distribution."""
 
 import os
+import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -114,6 +115,118 @@ def test_anything_but_a_pass_fails_the_run(
     assert outcome.code == 1, outcome.err
     assert reason in outcome.err
     assert "error: " in outcome.err
+
+
+def errors(err: str) -> list[str]:
+    return [line for line in err.splitlines() if line.startswith("error: ")]
+
+
+@pytest.mark.parametrize(
+    ("source", "reason"),
+    [
+        ("def test_t():\n    assert False\n", "failed in call"),
+        ("def test_t(a_fixture_nobody_has):\n    pass\n", "failed in setup"),
+        ("import pytest\n\ndef test_t():\n    pytest.skip('no')\n", "skipped in call"),
+        (
+            "import pytest\n\n@pytest.mark.xfail\ndef test_t():\n    assert False\n",
+            "xfail or xpass",
+        ),
+        (
+            "import pytest\n\n@pytest.mark.xfail(strict=False)\ndef test_t():\n    pass\n",
+            "xfail or xpass",
+        ),
+        (
+            "import pytest\n\n@pytest.fixture\ndef broken():\n    yield\n    raise RuntimeError\n\n"
+            "def test_t(broken):\n    pass\n",
+            "failed in teardown",
+        ),
+    ],
+    ids=["call", "setup", "skip", "xfail", "xpass", "teardown"],
+)
+def test_one_test_that_does_not_pass_gets_one_line(
+    install: Install, tmp_path: Path, run: Run, source: str, reason: str
+) -> None:
+    suite(install, {"test_x.py": source, "test_ok.py": PASSES})
+    outcome = run(role(tmp_path))
+    assert outcome.code == 1, outcome.err
+    assert errors(outcome.err) == [f"error: demo-v1: test_x.py::test_t: {reason}"]
+
+
+def test_a_failure_does_not_hide_a_test_that_never_ran(
+    install: Install, tmp_path: Path, run: Run
+) -> None:
+    source = (
+        "import pytest\n\ndef test_fails():\n    assert False\n\n"
+        "def test_ends():\n    pytest.exit('done', returncode=1)\n\n"
+        "def test_never_runs():\n    pass\n"
+    )
+    suite(install, {"test_x.py": source})
+    outcome = run(role(tmp_path))
+    assert outcome.code == 1
+    assert errors(outcome.err) == [
+        "error: demo-v1: test_x.py::test_fails: failed in call",
+        "error: pytest: ended early: Exit: done",
+        "error: demo-v1: test_x.py::test_ends: no passing call",
+        "error: demo-v1: test_x.py::test_never_runs: no passing call",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "last"),
+    [
+        ("def test_t():\n    assert False\n", "demo-v1: test_x.py::test_t: failed in call"),
+        ("def test_t():\n    pass\n", "charter: demo-v1: every test passed"),
+    ],
+    ids=["fail", "pass"],
+)
+def test_piped_output_keeps_the_kits_lines_after_pytests(
+    install: Install, tmp_path: Path, source: str, last: str
+) -> None:
+    # A real process and one pipe, as a CI log is: only there is stdout block-buffered.
+    site = suite(install, {"test_x.py": source}).parent
+    # Colour codes would split the lines read below; unbuffered output would hide the fault.
+    unwanted = ("PYTHONUNBUFFERED", "FORCE_COLOR", "PY_COLORS")
+    environment = {k: v for k, v in os.environ.items() if k not in unwanted}
+    environment |= {"PYTHONPATH": str(site), "PYTHONDONTWRITEBYTECODE": "1", "NO_COLOR": "1"}
+    done = subprocess.run(
+        [sys.executable, "-m", "charter"],
+        cwd=role(tmp_path),
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    lines = done.stdout.splitlines()
+    assert lines[-1].endswith(last), done.stdout
+    summary = max(i for i, line in enumerate(lines) if line.startswith("=") and " in " in line)
+    assert summary == len(lines) - 2, done.stdout
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_a_stdout_that_cannot_be_flushed_keeps_the_exit_code(code: int) -> None:
+    # A pipe nobody reads. Only a real process shows it: Python flushes again as it exits.
+    script = (
+        "import sys\nfrom charter._cli import _say\n"
+        f"sys.stdout.write('buffered')\n_say('the line')\nraise SystemExit({code})\n"
+    )
+    environment = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}
+    read, write = os.pipe()
+    os.close(read)
+    try:
+        done = subprocess.run(  # noqa: S603 - this interpreter running the script above
+            [sys.executable, "-c", script],
+            env=environment,
+            stdout=write,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    finally:
+        os.close(write)
+    assert (done.returncode, done.stderr) == (code, "the line\n")
 
 
 def test_a_suite_that_collects_nothing_fails_beside_one_that_passes(

@@ -12,7 +12,7 @@ Progress on [0001](docs/design/0001-module-charter.md), in order:
 - [x] [Record 0002](docs/design/0002-python-kit.md), the Python kit, approved
 - [x] Kit: manifest check, suite discovery
 - [x] Kit: runner (fixtures, verdict, isolated pytest call, `python -m charter`)
-- [ ] Prove the kit on a scratch module rendered from the templates
+- [x] Prove the kit on a scratch module rendered from the templates (done 2026-12-03)
 - [ ] Suite: a check for each clause, then an adversarial review (of the runner too: its
   second round of review fixes wasn't reviewed again)
   - [x] Foundation: conforming claimant builder and harness (`tests/unit/suite/`)
