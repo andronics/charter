@@ -500,3 +500,5 @@ merits, and nothing said what an addition had to be.
 | 2026-12-03 | Clause 3: a static `[project] version` must equal the installed distribution's, spellings normalised as PEP 440 does but the release not padded (`1.0` isn't `1.0.0`). |
 | 2026-12-03 | Clause 6: the base is exported under its own class name, and that name is bound to the class. An alias doesn't export it. |
 | 2026-12-03 | Clause 6: a module the suite can't import fails it, as its errors can't be checked. |
+| 2026-12-03 | Clause 6: exception classes defined in `__main__.py` are checked from source, as the others are. |
+| 2026-12-03 | Clause 6: a class defined inside a function must not derive from any exception that isn't a warning. |
