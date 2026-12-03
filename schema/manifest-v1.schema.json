@@ -7,7 +7,7 @@
   "properties": {
     "contracts": {
       "title": "Contracts claimed",
-      "description": "What the module claims to pass, as identifiers of the form name-vN, where N is a major version. It names the charter itself (charter-v1) and any role contract the module implements (for example config-v1). The module runs the suite of every identifier listed here, and passing them is what makes the claim true.",
+      "description": "What the module claims to pass, as identifiers of the form name-vN, where N is a major version. A module names the charter itself (charter-v1) and any role contract it implements (for example config-v1); a project that is not a module may name role contracts alone. The claimant runs the suite of every identifier listed here, and passing them is what makes the claim true.",
       "type": "array",
       "items": {
         "type": "string",
