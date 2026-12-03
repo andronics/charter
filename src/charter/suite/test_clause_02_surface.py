@@ -6,9 +6,11 @@ function or class defined outside the package's source takes, a non-function's v
 parameters (`type X = ...` is only a TypeAliasType), a nested class, methods a class inherits, and
 the signature a decorator without `functools.wraps` hides. Fully typed means every parameter and
 return of each exported function and public or dunder method is annotated, `self`, `cls` and
-`__init__`'s return excepted; where there are `@overload`s, theirs. An exported lambda and an
-unannotated attribute are not seen. That a `Protocol` appears only where a caller supplies or swaps,
-public submodules outside `__all__`, and behaviour, are left to review.
+`__init__`'s return excepted; where there are `@overload`s, theirs. A class body's `go = impl` is
+checked where `impl` is a def there or at the top of its module. Not seen: a method assigned any
+other way, what a submodule in `__all__` holds, an exported lambda, an unannotated attribute. That a
+`Protocol` appears only where a caller supplies or swaps, public submodules outside `__all__`, and
+behaviour, are left to review.
 """
 
 import ast

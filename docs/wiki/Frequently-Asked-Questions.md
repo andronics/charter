@@ -2,8 +2,9 @@
 
 ## Does my module depend on charter at run time?
 
-No. The kit is a development dependency, and clause 8 fails a module that imports `charter` or any suite
-outside `if TYPE_CHECKING:`. A module meets the charter by its shape. See [Quick Start](Quick-Start#install).
+No. The kit is a development dependency. Clause 8 fails a module that imports `charter` or any suite
+outside `if TYPE_CHECKING:`, or requires `charter` outside an extra. A module meets the charter by its shape.
+See [Quick Start](Quick-Start#install).
 
 ## Does a pass mean my module meets the charter?
 

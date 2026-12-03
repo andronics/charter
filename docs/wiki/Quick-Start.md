@@ -31,7 +31,7 @@ uv sync
 Use a `vX.Y.Z` tag from [Releases](https://github.com/andronics/charter/releases) when there is one, otherwise
 a full commit hash. Install it from the git URL, not by name from PyPI, and see
 [Security](Security#dependency-update-bots) before merging an automated update. It must stay a development
-dependency: clause 8 fails a module that imports it.
+dependency: clause 8 fails a module that imports it, or requires it outside an extra.
 
 ## First run
 
@@ -87,7 +87,7 @@ dependency: clause 8 fails a module that imports it.
    ```console
    $ uv run python -m charter
    ...
-   ============================== 13 passed in 0.11s ==============================
+   ============================== 14 passed in 0.11s ==============================
    charter: charter-v1: every test passed
    ```
 

@@ -90,7 +90,9 @@ def _output(source: SourceFile, node: ast.AST) -> list[str]:
         if names & _PRINT:
             messages.append("`print`: log through logging.getLogger(__name__)")
         messages += [f"`{name}` {_ADVICE}" for name in names & _FUNCTIONS]
-        messages += [f"`{name}` {_OWN_LOGGER}" for name in names & _ROOT]
+        # `log`, `error` and `root` are common names: a bound one isn't a star import's.
+        own = source.qualified_names(node, bound_stars=False)
+        messages += [f"`{name}` {_OWN_LOGGER}" for name in own & _ROOT]
     messages += _other_logger(source, node)
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
         method = node.func.attr

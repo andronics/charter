@@ -10,7 +10,7 @@ and one command says whether the suite passes:
 ```console
 $ uv run python -m charter
 ...
-============================== 13 passed in 0.11s ==============================
+============================== 14 passed in 0.11s ==============================
 charter: charter-v1: every test passed
 ```
 

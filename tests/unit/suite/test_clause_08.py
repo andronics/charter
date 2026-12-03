@@ -592,3 +592,46 @@ def test_the_kit_may_import_itself_but_not_its_suite() -> None:
 
 def test_known_gap_a_relative_import_by_call_of_the_own_suite_passes() -> None:
     passes({OTHER: "import importlib\n\nimportlib.import_module('.suite', __package__)\n"})
+
+
+# One namespace, two distributions: only one of them publishes a suite.
+SHARED = {
+    **declaring("definer-ns", "other-ns"),
+    **installed(
+        "definer-ns",
+        "ns/definer/__init__.py",
+        entry_points="[charter.suites]\nrole-v1 = ns.definer.suite\n",
+    ),
+    **installed("other-ns", "ns/other/__init__.py", "ns/single.py"),
+}
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["import ns.other\n", "from ns import other\n", "from ns.single import x\n", "import ns\n"],
+    ids=["import", "from", "module", "bare"],
+)
+def test_importing_a_neighbour_in_a_namespace_does_not_use_a_definer(source: str) -> None:
+    violates(8, {**SHARED, OTHER: source}, "`definer-ns`, which publishes")
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["import ns.definer\n", "from ns import definer\n", "from ns.definer.deep import x\n"],
+    ids=["import", "from", "inside"],
+)
+def test_importing_a_definers_part_of_a_namespace_passes(source: str) -> None:
+    passes({**SHARED, OTHER: source})
+
+
+def test_known_gap_a_namespace_provider_whose_files_say_nothing_counts_as_used() -> None:
+    editable = installed(
+        "definer-ns", "_definer.pth", entry_points="[charter.suites]\nrole-v1 = ns.definer.suite\n"
+    )
+    patch = {
+        **SHARED,
+        **editable,
+        "site/_definer.pth": "../sibling\n",
+        "sibling/ns/definer/__init__.py": "",
+    }
+    passes({**patch, OTHER: "import ns.other\n"})

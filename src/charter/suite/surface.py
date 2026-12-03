@@ -192,12 +192,14 @@ def definitions(obj: object, sources: Sequence[SourceFile]) -> list[Definition]:
         if node is None:
             return []
         source = next(s for s in sources if any(n is node for n in ast.walk(s.tree)))
+        members = _members(node.body)
         methods: dict[str, list[FunctionNode]] = {}
-        for statement in _members(node.body):
+        for statement in members:
             if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and _public(
                 statement.name, dunder=True
             ):
                 methods.setdefault(statement.name, []).append(statement)
+        methods |= _assigned(members, _members(source.tree.body))
         return [
             Definition(
                 f".{name}", source, [n for n in nodes if _overload(source, n)] or nodes, True
@@ -213,8 +215,38 @@ def definitions(obj: object, sources: Sequence[SourceFile]) -> list[Definition]:
     if located is None:
         return []
     source, found = located
-    method = source.enclosing_class(found) is not None
+    method = source.in_class_body(found)
     return [Definition("", source, _overloads(source, found) or [found], method)]
+
+
+def _assigned(members: list[ast.stmt], module: list[ast.stmt]) -> dict[str, list[FunctionNode]]:
+    """Each public `name = other` of a class body, with the defs of `other` there or at the top
+    of its module: either way a method."""
+    found: dict[str, list[FunctionNode]] = {}
+    for statement in members:
+        if isinstance(statement, ast.Assign):
+            targets = statement.targets
+        elif isinstance(statement, ast.AnnAssign):
+            targets = [statement.target]
+        else:
+            continue
+        value = statement.value
+        if not isinstance(value, ast.Name):
+            continue
+        for body in (members, module):
+            defs = [
+                d
+                for d in body
+                if isinstance(d, ast.FunctionDef | ast.AsyncFunctionDef) and d.name == value.id
+            ]
+            if defs:
+                found |= {
+                    t.id: defs
+                    for t in targets
+                    if isinstance(t, ast.Name) and _public(t.id, dunder=True)
+                }
+                break
+    return found
 
 
 def _overload(source: SourceFile, node: FunctionNode) -> bool:

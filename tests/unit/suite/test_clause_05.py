@@ -433,3 +433,23 @@ def test_known_gap_self_that_is_a_logger_passes(source: str) -> None:
 )
 def test_known_gap_other_configuration_and_output_passes(source: str) -> None:
     passes({OTHER: source})
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "log = getLogger(__name__)\nlog.info('x')\n",
+        "def f() -> None:\n    error = 1\n    print_ = error\n",
+        "root = '/'\n\n\ndef f() -> str:\n    return root\n",
+        "try:\n    pass\nexcept OSError as error:\n    seen = error\n",
+        "def f(warning: str) -> str:\n    return warning\n",
+    ],
+    ids=["module-logger", "local", "module-name", "caught", "parameter"],
+)
+def test_a_bound_name_is_not_taken_from_a_star_import_of_logging(source: str) -> None:
+    passes({OTHER: "from logging import *\n\n" + source})
+
+
+def test_an_explicit_import_beside_a_star_import_is_still_found() -> None:
+    source = "from logging import *\nfrom logging import warning\n\nwarning('x')\n"
+    violates(5, {OTHER: source}, "logging.warning")
