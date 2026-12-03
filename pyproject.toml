@@ -1,7 +1,7 @@
 [project]
 name = "charter"
 # Owned by release-please: never edit by hand (see the wiki's Release-Process page).
-version = "0.0.0"
+version = "0.1.0"
 description = "The rules every shared module meets, and the tests that prove a module conforms"
 readme = "README.md"
 requires-python = ">=3.13"
