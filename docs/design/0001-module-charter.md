@@ -493,3 +493,6 @@ merits, and nothing said what an addition had to be.
 | 2026-12-03 | Part 2, subjects: a role contract's fixtures come from the claimant's `tests/charter_fixtures.py`, not its `conftest.py`. |
 | 2026-12-03 | Clause 9: the runner fails unless every collected test of every claimed suite passed, not only on a skip, and when two distributions offer one suite. |
 | 2026-12-03 | Clause 1: the suite also fails a `setup` entry that doesn't name a function of the module, which clauses 4, 5 and 7 need in order to exempt it. |
+| 2026-12-03 | Clause 5: a declared OpenTelemetry SDK or exporter, extras included, is a finding, not only an imported one. |
+| 2026-12-03 | Clause 8: a declared requirement with no marker must be installed where the suite runs. |
+| 2026-12-03 | Clause 8: the cycle check ignores a dependency edge gated by an extra. |
