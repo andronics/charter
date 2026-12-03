@@ -521,12 +521,41 @@ def _find_def(
     source = next((s for s in sources if s.path.resolve() == path), None)
     if source is None:
         raise SourceError(f"{reference!r}: defined outside the package's source, in {path}")
+    node = _def_at(source, code.co_name, code.co_firstlineno)
+    if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+        raise SourceError(f"{reference!r}: no def {code.co_name} at {path}:{code.co_firstlineno}")
+    return source, node
+
+
+def locate_function(
+    function: FunctionType, sources: Sequence[SourceFile]
+) -> tuple[SourceFile, FunctionNode] | None:
+    """The `def` of `function` among `sources`, or None: defined elsewhere, or a lambda."""
+    try:
+        return _find_def("", function, sources)
+    except SourceError:
+        return None
+
+
+def locate_class(
+    module: str, name: str, first_line: int, sources: Sequence[SourceFile]
+) -> ast.ClassDef | None:
+    """The `class` statement of `module` named `name` whose first line, decorators included, is
+    `first_line` (a class's `__firstlineno__`), or None."""
+    source = next((s for s in sources if s.module == module), None)
+    if source is None:
+        return None
+    node = _def_at(source, name, first_line)
+    return node if isinstance(node, ast.ClassDef) else None
+
+
+def _def_at(source: SourceFile, name: str, first_line: int) -> FunctionNode | ast.ClassDef | None:
     for node in ast.walk(source.tree):
-        # co_firstlineno is the first decorator's line, not the def's.
+        # A code object's or class's first line is its first decorator's, not the def's.
         if (
-            isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-            and node.name == code.co_name
-            and min([node.lineno, *(d.lineno for d in node.decorator_list)]) == code.co_firstlineno
+            isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+            and node.name == name
+            and min([node.lineno, *(d.lineno for d in node.decorator_list)]) == first_line
         ):
-            return source, node
-    raise SourceError(f"{reference!r}: no def {code.co_name} at {path}:{code.co_firstlineno}")
+            return node
+    return None

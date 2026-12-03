@@ -122,7 +122,8 @@ def test_logging_configuration_outside_setup_is_found(source: str, name: str) ->
 
 def test_a_default_of_a_setup_function_is_not_exempt() -> None:
     source = FILES[CONFIG].replace("(environ:", "(out: object = print, environ:")
-    violates(5, {CONFIG: source}, "`print`")
+    # A new parameter of an exported function changes the surface too.
+    violates(5, {CONFIG: source}, "`print`", also=(2,))
 
 
 def test_a_helper_a_setup_function_calls_is_not_exempt() -> None:

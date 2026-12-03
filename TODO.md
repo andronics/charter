@@ -21,13 +21,13 @@ Progress on [0001](docs/design/0001-module-charter.md), in order:
   - [x] Clause 8: map any distribution (and editable installs) to its import names, so that one unmapped
     dependency no longer hides undeclared imports; cycles
   - [x] Clauses 3 and 6
-  - [ ] Clause 7, import half; clause 2 (with the `charter-surface.json` format)
+  - [x] Clause 7, import half; clause 2, with the `charter-surface.json` format and `python -m charter.suite.surface`
 - [ ] Replace every `<!-- guidance -->` comment in docs/wiki/ (a Release PR is blocked until then)
 - [ ] Rehearsal release 0.1.0 (maintainer)
 - [ ] First modules (secrets, settings), then 1.0.0 (maintainer)
 - [ ] Later modules and consumer migration
 
-Waiting on the maintainer: repository ruleset, wiki, and letting Actions open pull requests; whether to file the template requests (a
+Waiting on the maintainer: the wiki's first page; whether to file the template requests (a
 Dependabot ignore hook for git pins, a spec-only overlay).
 
 ## Decided against (don't re-propose without reading this first)

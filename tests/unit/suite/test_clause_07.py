@@ -1,9 +1,12 @@
-"""Clause 7, source half: nothing is released in `__del__` or an exit hook."""
+"""Clause 7: importing does nothing, and nothing is released in `__del__` or an exit hook."""
+
+import sys
 
 import pytest
 
+from charter.suite import test_clause_07_lifecycle as clause_07
 from tests.unit.suite.builder import CONFIG, FILES, INIT, PACKAGE, SUITE
-from tests.unit.suite.harness import passes, violates
+from tests.unit.suite.harness import findings, passes, violates
 
 MAIN = f"src/{PACKAGE}/__main__.py"
 # A module nothing imports: it is read, never run.
@@ -160,3 +163,169 @@ def test_known_gap_a_finalizer_named_only_in_a_string_passes_except_by_setattr(
     source: str,
 ) -> None:
     passes({OTHER: source})
+
+
+# The import half: every module but __main__ imported by a new, clean process.
+
+SUB = f"src/{PACKAGE}/sub/__init__.py"
+HELD = "import os\nimport sys\nimport weakref\n\n\nclass _Held:\n    pass\n\n\n_HELD = _Held()\n"
+
+
+@pytest.mark.parametrize(
+    ("source", "fragment"),
+    [
+        ("import sys\n\nsys.stdout.write('hello\\n')\n", "wrote to stdout: 'hello\\n'"),
+        ("import sys\n\nsys.stderr.write('oops\\n')\n", "wrote to stderr: 'oops\\n'"),
+        (
+            "import warnings\n\nwarnings.warn('old', DeprecationWarning, stacklevel=1)\n",
+            "importing demo_module.other warned DeprecationWarning",
+        ),
+        (
+            "import threading\n\nthreading.Thread(target=threading.Event().wait, daemon=True)"
+            ".start()\n",
+            "importing demo_module.other started a thread",
+        ),
+        (
+            "import threading\n\n_t = threading.Thread(target=len, args=((),))\n_t.start()\n"
+            "_t.join()\n",
+            "started a thread",
+        ),
+        (
+            "import _thread\n\n_thread.start_new_thread(len, ((),))\n",
+            "started a thread (_thread.start_new_thread)",
+        ),
+        (
+            "import logging\n\ngetattr(logging.getLogger(), 'addHandler')(logging.NullHandler())\n",
+            "changed the root logger",
+        ),
+        ("import logging\n\nlogging.root.level = 10\n", "changed the root logger"),
+        ("import logging\n\nlogging.root.disabled = True\n", "changed the root logger"),
+        (
+            "import logging\n\nlogging.root.filters.append(logging.Filter('x'))\n",
+            "changed the root logger",
+        ),
+        ("import logging\n\ngetattr(logging, 'basicConfig')()\n", "changed the root logger"),
+        ("import io\nimport sys\n\nsys.stdout = io.StringIO()\n", "replaced sys.stdout"),
+        ("raise SystemExit(0)\n", "importing demo_module.other raised SystemExit"),
+        ("import sys\n\nsys.exit()\n", "raised SystemExit"),
+        ("raise KeyboardInterrupt\n", "raised KeyboardInterrupt"),
+        ("import os\n\nos._exit(0)\n", "ended before its report, exit code 0"),
+        ("import os\n\nos.kill(os.getpid(), 9)\n", "ended before its report, exit code -9"),
+        (HELD + "weakref.finalize(_HELD, sys.stdout.write, 'bye\\n')\n", "wrote to stdout: 'bye"),
+        (HELD + "weakref.finalize(_HELD, os._exit, 3)\n", "the import exited 3"),
+        (
+            "import sys\n\nsys.stdout.write('charter-import-probe: [[\"x\", 1]]\\n')\n",
+            "wrote to stdout",
+        ),
+    ],
+    ids=[
+        "stdout",
+        "stderr",
+        "warning",
+        "live-thread",
+        "joined-thread",
+        "low-level-thread",
+        "root-handler",
+        "root-level",
+        "root-disabled",
+        "root-filter",
+        "basic-config",
+        "replaced-stdout",
+        "system-exit",
+        "sys-exit",
+        "keyboard-interrupt",
+        "os-exit",
+        "killed",
+        "exit-hook-output",
+        "exit-hook-exit",
+        "forged-report",
+    ],
+)
+def test_what_importing_does_is_found(source: str, fragment: str) -> None:
+    violates(7, {OTHER: source}, fragment, imported=True)
+
+
+def test_print_on_import_is_found_by_both_halves_of_the_suite() -> None:
+    patch = {OTHER: "print('hello')\n"}
+    violates(7, patch, "wrote to stdout: 'hello\\n'", also=(5,), imported=True)
+
+
+def test_basic_config_on_import_is_found_by_both_halves_of_the_suite() -> None:
+    source = "import logging\n\nlogging.basicConfig()\n"
+    violates(7, {OTHER: source}, "changed the root logger", also=(5,), imported=True)
+
+
+def test_a_submodule_init_the_package_never_imports_is_imported() -> None:
+    violates(7, {SUB: "import sys\n\nsys.stderr.write('x')\n"}, "wrote to stderr", imported=True)
+    violates(7, {SUB: "raise SystemExit(0)\n"}, "importing demo_module.sub raised", imported=True)
+
+
+def test_the_environment_is_empty() -> None:
+    source = "import os\n\nVALUE = os.environ['HOME']\n"
+    # Clause 4 reads the source too; the import fails for want of the variable.
+    violates(7, {OTHER: source}, "raised KeyError: 'HOME'", also=(4,), imported=True)
+
+
+def test_a_finding_names_the_module_that_did_it() -> None:
+    violates(7, {OTHER: "raise SystemExit(0)\n"}, "other.py:1: clause 7:", imported=True)
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {},
+        {MAIN: "import sys\n\nsys.stdout.write('only when run')\n"},
+        {SUITE: FILES[SUITE] + "import sys\n\nsys.stdout.write('the suite is not bound')\n"},
+        {OTHER: "import threading\n\n\ndef start() -> None:\n    threading.Thread().start()\n"},
+        {OTHER: "import warnings\n\nwarnings.filterwarnings('ignore')\n"},
+    ],
+    ids=["conforming", "main", "own-suite", "thread-in-a-function", "known-gap-filters"],
+)
+def test_an_import_that_does_nothing_passes(patch: dict[str, str | None]) -> None:
+    passes(patch, imported=True)
+
+
+def test_a_process_that_never_ends_names_the_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(clause_07, "TIMEOUT", 2.0)
+    source = "import threading\n\nthreading.Thread(target=threading.Event().wait).start()\n"
+    found = [str(f) for f in findings({OTHER: source}, imported=True)[7]]
+    assert any("did not end within 2 s" in f for f in found), found
+    assert any("importing demo_module.other started a thread" in f for f in found), found
+
+
+def test_output_without_a_newline_does_not_hide_the_report() -> None:
+    source = "import os\n\nos.write(1, b'partial')\n"
+    found = [str(f) for f in findings({OTHER: source}, imported=True)[7]]
+    assert len(found) == 1, found
+    assert "wrote to stdout: 'partial'" in found[0]
+
+
+def test_the_probe_takes_nothing_from_argv_and_leaves_stdin_empty() -> None:
+    source = (
+        "import sys\n\nif sys.argv[1:]:\n    raise ValueError(sys.argv)\n"
+        "if sys.stdin.read():\n    raise ValueError('stdin')\n"
+    )
+    passes({OTHER: source}, imported=True)
+
+
+def test_a_python_that_cannot_start_is_a_finding(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "executable", "/nonexistent/python")
+    violates(7, {}, "no new Python process to import in", imported=True)
+
+
+@pytest.mark.parametrize(
+    ("report", "problems"),
+    [
+        ('[["demo_module", "raised"]]', [("demo_module", "raised")]),
+        ("[]", []),
+        ("{", None),
+        ('{"a": 1}', None),
+        ('[["demo_module", 1]]', None),
+        ('[["demo_module"]]', None),
+    ],
+    ids=["pair", "empty", "not-json", "object", "not-a-string", "not-a-pair"],
+)
+def test_only_a_list_of_pairs_of_strings_is_a_report(
+    report: str, problems: list[tuple[str, str]] | None
+) -> None:
+    assert clause_07._problems(report) == problems

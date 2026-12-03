@@ -52,6 +52,13 @@ No test builds, installs or downloads anything:
   what only looks like a violation and for known gaps, whose test names say what is missed.
 - **Checks that import every module** are listed in the harness's `IMPORTING`: they run only for their own
   cases (`passes(patch, 6)`), since other clauses' patches hold code that must not run.
+  `also=(N,)` lets clause N report too, where two clauses see one thing (clause 5 reads a `print` that
+  clause 7 sees on import). Clause 7's import half runs only with `imported=True`: most patches are
+  snippets for a source check, never meant to run.
+- **The snapshot:** the builder's `charter-surface.json` is byte for byte what the command writes, and
+  `test_the_rendering_is_pinned_byte_for_byte` pins every form the rendering takes. CI runs it on each
+  supported Python, so a version that renders differently fails it. A patch that changes an exported
+  signature changes the surface too: let clause 2 report (`also=(2,)`) or patch the snapshot.
 - **A new clause module** `src/charter/suite/test_clause_NN_*.py` keeps its check in a pure function returning
   findings, and gets an entry in the harness's `CHECKS` (a test fails without one). The builder must still pass.
 - **End to end:** `tests/unit/suite/test_charter_v1.py` runs the real suite through `main()`. Its count of
