@@ -5,6 +5,8 @@
 # repository variable CI_RUNNER only when the repository is private (template-base decision 0009);
 # a public repository, or CI_RUNNER unset, runs them on ubuntu-latest. On a self-hosted runner they
 # install nothing outside $RUNNER_TEMP, the workspace and the runner's tool cache.
+# Each job stops after CI_TIMEOUT_MINUTES (a repository variable, whole minutes; 15 when unset):
+# raise it for a slow project rather than editing this file (template-base decision 0009).
 name: Stack
 
 on:
@@ -17,6 +19,7 @@ jobs:
   test:
     name: Test (Python ${{ matrix.python-version }})
     runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}
     strategy:
       fail-fast: false
       matrix:
@@ -26,7 +29,7 @@ jobs:
 
       # uv's cache and the Pythons it installs under $RUNNER_TEMP, as on a GitHub-hosted runner
       # (setup-uv's default on a self-hosted one is $HOME, which outlives the job).
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         env:
           UV_PYTHON_INSTALL_DIR: ${{ runner.temp }}/uv-python-dir
         with:
@@ -66,6 +69,7 @@ jobs:
   markdown:
     name: Markdown lint
     runs-on: ${{ github.event.repository.private && vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: ${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The pinned version, globs and config live in the script (markdownlint-cli2 on PATH or in the
